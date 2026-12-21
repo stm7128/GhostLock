@@ -39,7 +39,9 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 アプリで **Run One-Shot** を押します。詳細・オプション・トラブルシュートは
 [`../app/README.ja.md`](../app/README.ja.md) を参照してください。
 
-### 2. CLIヘルパーでroot取得
+### 2. CLIヘルパーでroot取得（APKインストール不要）
+
+この手順はPCから `adb` だけで実行でき、Androidアプリのインストールは不要です。
 
 ネイティブヘルパーのみビルド:
 ```bash
@@ -221,6 +223,12 @@ xz3/
 ```
 
 `artifacts/` はサイズが大きいためGit管理外です。`boot_X-FLASH-ALL-B6B5.sin` から再生成可能です。
+
+## プロファイル
+
+- コンパイル済みXZ3プロファイルは `src/devices/akatsuki.h` です。
+- 同じ内容のプロファイル定義を
+  [`../profiles/akatsuki-sbm-52.1.D.0.382.conf`](../profiles/akatsuki-sbm-52.1.D.0.382.conf) に置いています。
 
 ## 実装側の変更点
 

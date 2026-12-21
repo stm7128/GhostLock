@@ -61,6 +61,37 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 アプリで **Run One-Shot** を押します。ビルド要件・オプション・権限・UI・
 トラブルシュートは [`app/README.ja.md`](app/README.ja.md) を参照してください。
 
+### PCのみで実行（APKインストールなし）
+
+APKをインストールせず、PCから `adb` だけでエクスプロイトを実行できます。
+
+```bash
+# PC側でヘルパー/assetsをビルド（どちらか）
+./app/build-all.sh
+# または: powershell.exe -NoProfile -ExecutionPolicy Bypass -File app/build-all.ps1
+
+# ヘルパーを配置してroot取得（rootのみ）
+adb push build/ghostlock64c /data/local/tmp/ghostlock64c
+adb shell chmod 755 /data/local/tmp/ghostlock64c
+adb shell "timeout -s KILL 130 /data/local/tmp/ghostlock64c --kbase --no-shell"
+adb shell /sbin/su -c id
+```
+
+KernelPatch/APatch統合もアプリなしで実行する場合:
+
+```bash
+adb push app/assets/kernelpatch.ko /data/local/tmp/kernelpatch.ko
+adb push app/assets/apd /data/local/tmp/apd
+adb push app/assets/busybox /data/local/tmp/busybox
+adb shell "timeout -s KILL 155 /data/local/tmp/ghostlock64c --kbase --apatch --no-shell"
+adb shell /system/bin/kp -c "id; cat /proc/self/attr/current"
+```
+
+- APKはインストールせず、`adb` と `/data/local/tmp` へpushしたファイルのみを使用します。
+- ホスト側の接続が切れても端末側にプロセスが残らないよう、端末側の `timeout -s KILL` を使用してください。
+- root/APatchは一時的で、再起動で消えます。
+- CLIオプション・注意点は [`xz3/README.ja.md`](xz3/README.ja.md) を参照してください。
+
 ### スクリーンショット
 
 | ホーム画面 | ワンショット完了 |
@@ -82,7 +113,8 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 
 ```text
 src/                  GhostLock 4.9エンジン（+ src/devices/akatsuki.h）
-app/                  Androidアプリ、UIリソース、ビルドスクリプト、prebuilt assets
+profiles/             デバイスプロファイル定義（akatsuki-sbm-52.1.D.0.382.conf）
+app/                  Androidアプリ、UIリソース、ビルドスクリプト、生成assets
 app/kernelpatch/      KernelPatch 4.9パッチ、compatヘッダ、XZ3カーネルconfig
 xz3/                  移植メモ、FINDINGS、解析ツール、安定性テスト
 THIRD_PARTY_NOTICES.md

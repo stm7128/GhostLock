@@ -62,6 +62,37 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 Use **Run One-Shot** in the app. See [`app/README.md`](app/README.md) for build
 requirements, options, permissions, UI behavior, and troubleshooting.
 
+### PC-only workflow (no APK installation)
+
+You can run the exploit entirely from a PC via `adb`; installing the APK is optional.
+
+```bash
+# Build helper/assets on the PC (choose one)
+./app/build-all.sh
+# or: powershell.exe -NoProfile -ExecutionPolicy Bypass -File app/build-all.ps1
+
+# Deploy the helper (root-only path)
+adb push build/ghostlock64c /data/local/tmp/ghostlock64c
+adb shell chmod 755 /data/local/tmp/ghostlock64c
+adb shell "timeout -s KILL 130 /data/local/tmp/ghostlock64c --kbase --no-shell"
+adb shell /sbin/su -c id
+```
+
+For KernelPatch/APatch integration without the app, deploy the generated assets first:
+
+```bash
+adb push app/assets/kernelpatch.ko /data/local/tmp/kernelpatch.ko
+adb push app/assets/apd /data/local/tmp/apd
+adb push app/assets/busybox /data/local/tmp/busybox
+adb shell "timeout -s KILL 155 /data/local/tmp/ghostlock64c --kbase --apatch --no-shell"
+adb shell /system/bin/kp -c "id; cat /proc/self/attr/current"
+```
+
+- No APK is installed; only `adb` and the files pushed to `/data/local/tmp` are used.
+- Use device-side `timeout -s KILL` so processes are not left behind if the host connection drops.
+- Root/APatch are temporary and disappear on reboot.
+- See [`xz3/README.md`](xz3/README.md) for CLI options and notes.
+
 ### Screenshots
 
 | Home | One-shot complete |
@@ -83,7 +114,8 @@ requirements, options, permissions, UI behavior, and troubleshooting.
 
 ```text
 src/                  GhostLock 4.9 engine (+ src/devices/akatsuki.h)
-app/                  Android app, UI resources, build scripts, prebuilt assets
+profiles/             Device profile manifests (akatsuki-sbm-52.1.D.0.382.conf)
+app/                  Android app, UI resources, build scripts, generated assets
 app/kernelpatch/      KernelPatch 4.9 patch, compat headers, XZ3 kernel config
 xz3/                  port notes, findings, analysis tools, stability test
 THIRD_PARTY_NOTICES.md

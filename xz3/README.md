@@ -40,7 +40,9 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 Press **Run One-Shot** in the app. See [`../app/README.md`](../app/README.md) for details,
 options, and troubleshooting.
 
-### 2. CLI helper for root
+### 2. CLI helper for root (no APK installation required)
+
+These steps run entirely from the PC via `adb`; the Android app does not need to be installed.
 
 Build the native helper:
 ```bash
@@ -223,6 +225,12 @@ xz3/
 ```
 
 `artifacts/` is not tracked because of its size; it can be regenerated from `boot_X-FLASH-ALL-B6B5.sin`.
+
+## Profiles
+
+- The compiled-in XZ3 profile is `src/devices/akatsuki.h`.
+- A matching profile manifest is provided at
+  [`../profiles/akatsuki-sbm-52.1.D.0.382.conf`](../profiles/akatsuki-sbm-52.1.D.0.382.conf).
 
 ## Implementation changes
 
