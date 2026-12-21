@@ -130,7 +130,7 @@ typedef uint32_t gl_word;
 #endif
 
 #define GL_A(x) ((unsigned long long)(x))
-#define MM_OBJS_MAX 32u
+#define MM_OBJS_MAX 64u
 #define TSK_PRIO_SEED_WORDS 3u
 #define TSK_PRIO_SEED_VALUE 120u
 #define TSK_USAGE_SEED 0x100u
@@ -146,6 +146,7 @@ typedef uint32_t gl_word;
 
 static uint8_t payload[PAYLOAD_LEN];
 static int g_leak_mode;
+static int g_dmap_mode;
 
 static inline void slab_word(uint8_t *p, unsigned off, gl_word value) {
     memcpy(p + off, &value, sizeof(value));

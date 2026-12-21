@@ -1,6 +1,7 @@
 #include "gl_profile.h"
 
 const struct gl_profile gl_embedded_profiles[] = {
+#include "devices/akatsuki.h"
 #include "devices/almond.h"
 #include "devices/anna.h"
 #include "devices/brandenburg.h"

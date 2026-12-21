@@ -1,0 +1,8 @@
+build/
+debug.keystore
+*.idsig
+assets/APatch.apk
+assets/apd
+assets/busybox
+assets/kernelpatch.ko
+native/

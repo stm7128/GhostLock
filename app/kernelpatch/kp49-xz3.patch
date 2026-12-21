@@ -1,0 +1,1152 @@
+diff --git a/kernel/include/kpscauth.h b/kernel/include/kpscauth.h
+index e69ce2e..84115ef 100644
+--- a/kernel/include/kpscauth.h
++++ b/kernel/include/kpscauth.h
+@@ -14,6 +14,11 @@ static inline int kp_supercall_allowed_for_su(long command)
+     case SUPERCALL_SU_PROFILE: /* dispatch must restrict this to the caller's uid */
+     case SUPERCALL_SU_GET_PATH:
+     case SUPERCALL_SU_GET_SAFEMODE:
++    /* apd runs as root and needs to re-read /data/adb/ap/package_config after
++     * the manager edits it (APatch's own apd calls this). It only reloads the
++     * config file — it cannot grant or revoke arbitrary uids — so it is safe
++     * for su processes. */
++    case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
+         return 1;
+     default:
+         return 0;
+diff --git a/kernel/patch/common/accctl.c b/kernel/patch/common/accctl.c
+index fbd078c..16fc3c6 100644
+--- a/kernel/patch/common/accctl.c
++++ b/kernel/patch/common/accctl.c
+@@ -72,6 +72,14 @@ int set_all_allow_sctx(const char *sctx)
+ 
+ int commit_kernel_su()
+ {
++    struct task_struct *task = current;
++    struct thread_info *thi = current_thread_info();
++    thi->flags &= ~(_TIF_SECCOMP);
++    if (task_struct_offset.comm_offset > 0 && task_struct_offset.seccomp_offset > 0) {
++        struct seccomp *seccomp =
++            (struct seccomp *)((uintptr_t)task + task_struct_offset.seccomp_offset);
++        seccomp->mode = SECCOMP_MODE_DISABLED;
++    }
+     struct cred *new = prepare_kernel_cred(0);
+     set_security_override(new, all_allow_sid);
+     return commit_creds(new);
+diff --git a/lkm/Kbuild b/lkm/Kbuild
+index 858aa33..ee01e83 100644
+--- a/lkm/Kbuild
++++ b/lkm/Kbuild
+@@ -100,4 +100,51 @@ CFLAGS_infra/secpass.o += -fno-sanitize=cfi
+ CFLAGS_hook/hook_engine.o += -fno-sanitize=shadow-call-stack
+ CFLAGS_hook/hook_engine.o += -mbranch-protection=bti
+ 
++# ── OPPO A5 / msm-4.9.82 设备兼容层（显式开关）──────────────────────────
++# 只在构建时传 CONFIG_KP_49_COMPAT=y 才生效，5.10+ 官方构建完全不受影响。
++#   -std=gnu11          : scdefs.h 的 hash_key() 用了 C99 for-loop 初始声明，
++#                          4.9 默认 gnu89 会报 error。
++#   -include kp49_compat.h : 交付级 4.9 兼容（含 kernel_read/write 签名适配、
++#                          kvzalloc 回退、find_get_task_by_vpid refcount 等）。
++#   -I compat/          : 4.9 缺 linux/bits.h、linux/sched/task.h 的占位头。
++ifeq ($(CONFIG_KP_49_COMPAT),y)
++ccflags-y += -std=gnu11
++ccflags-y += -include $(KP_LKM_DIR)/compat_4_9/kp49_compat.h
++ccflags-y += -I$(KP_LKM_DIR)/compat_4_9/compat
++ccflags-y += -Wno-strict-prototypes -Wno-error=strict-prototypes
++ccflags-y += -Wno-error=implicit-int
++
++# ★★★ struct module 布局必须与设备一致，否则模块变 [permanent]、rmmod 报 EBUSY。
++#
++# 实测（2026-11-06）：设备 /proc/config.gz 有 CONFIG_TRACEPOINTS=y 与
++# CONFIG_EVENT_TRACING=y，include/linux/module.h:433/445 的对应字段因此存在，
++# struct module = 0x380 字节、exit 在 0x300（旁证：早先编的 tsk.ko 是
++# 0x380/exit@0x300，在设备上可正常 insmod/rmmod）。
++#
++# 而本 kbuild/linux-4.9.82 树的 .config 缺这两项（树共有 1113 项、设备 1454 项，
++# 差 341 项），编出的 struct module 只有 0x300、exit 在 0x2b8 ⇒ 内核按 0x300
++# 读 mod->exit 得到 0 ⇒ 标 [permanent] ⇒ 无法卸载，只能重启设备才能换 ko。
++#
++# 修法：强制打开这几个宏。它们都是 bool 且无 Kconfig 依赖，
++# 直接 -D 与 select 效果等价（Kconfig 层不参与 struct 布局）。
++#
++# 逐项实测（kpsz 探针，只改宏不改源码）：
++#   无                                   -> size=0x300 exit=0x2b8
++#   +TRACEPOINTS                         -> size=0x300 exit=0x2c0
++#   +EVENT_TRACING                       -> size=0x300 exit=0x2e0
++#   +TRACING                             -> size=0x300 exit=0x2f0
++#   +CONSTRUCTORS                        -> size=0x380 exit=0x2f0
++#   +CONSTRUCTORS +FTRACE_MCOUNT_RECORD  -> size=0x380 exit=0x2f8
++#
++# 设备真实布局 = 0x380 / exit@0x300（基准：tsk.ko，唯一在设备上验证过
++# insmod+rmmod 均正常的模块）。所以还差最后 8 字节，由 kbuild/fixmod.py
++# 把 cleanup_module 重定位从 0x2f8 挪到 0x300 补上——段 0x380 装得下，
++# 原槽位保持 0，不会写入野指针。
++# XZ3: the tree .config is extracted from the device itself and already has
++# TRACEPOINTS/EVENT_TRACING/TRACING=y, matching the device struct module layout
++# (size 0x380, exit@0x300 as verified with hello.ko). Do not force
++# CONSTRUCTORS/FTRACE_MCOUNT_RECORD here or the layout would drift.
++$(info -- KP 4.9 device compat: ENABLED (using device .config module layout))
++endif
++
+ # Keep a trailing newline so config can be appended.
+diff --git a/lkm/infra/patch_memory.c b/lkm/infra/patch_memory.c
+index 27d38b3..99cd909 100644
+--- a/lkm/infra/patch_memory.c
++++ b/lkm/infra/patch_memory.c
+@@ -21,6 +21,7 @@
+ #include <asm/fixmap.h>
+ #include <asm/page.h>
+ #include <asm/pgtable.h>
++#include <asm/memory.h>
+ #include <asm/barrier.h>
+ 
+ #include "../include/kp_lkm.h"
+@@ -30,7 +31,13 @@
+ #ifndef KP_NEW_DCACHE_FLUSH
+ #define KP_NEW_DCACHE_FLUSH 0
+ #endif
+-#if KP_NEW_DCACHE_FLUSH
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++/* ★4.9 设备兼容：__flush_dcache_area / __set_fixmap 在 4.9 未导出，
++ * 只有 flush_icache_range 是 EXPORT_SYMBOL（arch/arm64/mm/flush.c:94）。
++ * 它同时做 dcache clean + icache invalidate，对数据页同样安全且无未解析符号。 */
++#define kp_flush_dcache(start, sz) flush_icache_range((start), (start) + (sz))
++#define kp_flush_icache(start, end) flush_icache_range((start), (end))
++#elif KP_NEW_DCACHE_FLUSH
+ #define kp_flush_dcache(start, sz)                                                    \
+ 	({                                                                               \
+ 		unsigned long __start = (start);                                         \
+@@ -51,6 +58,8 @@
+  * direct kernel text alias, so we poke it through a fixmap). init_mm is cached
+  * at init (not exported to modules on GKI). */
+ static struct mm_struct *kp_patch_init_mm;
++typedef void (*kp_set_fixmap_t)(enum fixed_addresses idx, phys_addr_t phys, pgprot_t prot);
++static kp_set_fixmap_t kp_set_fixmap_fn;
+ 
+ __attribute__((no_sanitize("cfi")))
+ static unsigned long kp_phys_from_virt(unsigned long addr)
+@@ -96,6 +105,40 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
+ 
+ /* Data (rodata) poke through a fixmap; page-align the phys for set_fixmap_offset
+  * and add the offset back. Used only for sys_call_table pointer writes. */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++/* XZ3 4.9: sys_call_table/rodata are mapped read-only (CONFIG_DEBUG_RODATA),
++ * so probe_kernel_write fails with -EFAULT. Map the target physical page
++ * through FIX_TEXT_POKE0 using the runtime-resolved __set_fixmap(), write via
++ * the writable alias, flush caches, then clear the fixmap. Physical address
++ * conversion uses __virt_to_phys() (kimage_voffset for the kernel image). */
++__attribute__((no_sanitize("cfi")))
++static int kp_patch_data(void *dst, const void *src, size_t len)
++{
++	unsigned long addr = (unsigned long)dst;
++	phys_addr_t phy;
++	unsigned long off;
++	void *map;
++	int ret = 0;
++
++	if (!kp_set_fixmap_fn) {
++		logke("__set_fixmap unresolved; cannot patch %px\n", dst);
++		return -ENOENT;
++	}
++	if (!kimage_voffset) {
++		logke("kimage_voffset is zero; cannot convert %px\n", dst);
++		return -ENOENT;
++	}
++	phy = __virt_to_phys(addr);
++	off = phy & ~PAGE_MASK;
++	kp_set_fixmap_fn(FIX_TEXT_POKE0, phy & PAGE_MASK, FIXMAP_PAGE_NORMAL);
++	map = (void *)(fix_to_virt(FIX_TEXT_POKE0) + off);
++	memcpy(map, src, len);
++	kp_flush_dcache((unsigned long)map, len);
++	kp_flush_dcache(addr, len);
++	kp_set_fixmap_fn(FIX_TEXT_POKE0, 0, FIXMAP_PAGE_CLEAR);
++	return ret;
++}
++#else
+ __attribute__((no_sanitize("cfi")))
+ static int kp_patch_data(void *dst, const void *src, size_t len)
+ {
+@@ -112,6 +155,7 @@ static int kp_patch_data(void *dst, const void *src, size_t len)
+ 		kp_flush_dcache((unsigned long)dst, len);
+ 	return ret;
+ }
++#endif
+ 
+ int kp_patch_memory_init(void)
+ {
+@@ -120,9 +164,13 @@ int kp_patch_memory_init(void)
+ 	 * Text and data are now both patched through the fixmap poke
+ 	 * (kp_patch_data) + manual cache flush, so no kernel helper is needed. */
+ 	kp_patch_init_mm = (struct mm_struct *)kp_resolve_symbol("init_mm");
++	kp_set_fixmap_fn = (kp_set_fixmap_t)kp_resolve_symbol("__set_fixmap");
++	if (!kp_set_fixmap_fn)
++		logke("failed to resolve __set_fixmap; patching disabled\n");
+ 	if (!kp_patch_init_mm)
+-		logkw("failed to resolve init_mm; data (sys_call_table) patch disabled\n");
+-	logki("patch memory ready (fixmap poke; aarch64_insn_patch_text not used)\n");
++		logkw("failed to resolve init_mm (not needed on 4.9 fixmap path)\n");
++	logki("patch memory ready (4.9 fixmap poke via __set_fixmap=%px, kimage_voffset=%llx)\n",
++	      kp_set_fixmap_fn, (unsigned long long)kimage_voffset);
+ 	return 0;
+ }
+ 
+diff --git a/lkm/infra/syscall_table.h b/lkm/infra/syscall_table.h
+index b98d25b..9df9dbe 100644
+--- a/lkm/infra/syscall_table.h
++++ b/lkm/infra/syscall_table.h
+@@ -11,8 +11,20 @@
+ #define _KP_LKM_SYSCALL_TABLE_H_
+ #include <linux/ptrace.h>
+ #include <linux/types.h>
++#include <linux/version.h>
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++/* ★4.9 arm64 设备兼容：sys_call_table 表项被 el0_svc 用
++ *   `ldr x16,[x27,x26,lsl #3]; blr x16` 直接调用，blr 前 x0–x7 未改动
++ *   ⇒ 表项签名是**标准 6 参**，不是 5.x 的 (const struct pt_regs *)。
++ * 证据：docs/SUKISU_PORT_4.9_STATUS_2026-11-01.md 第 2 条（KSU 4.9 移植实测）。
++ * 两个 handler 的 6 参版本见 supercall/supercall.c 与 supercall/sucompat_hook.c。
++ */
++typedef long (*kp_syscall_fn_t)(unsigned long, unsigned long, unsigned long,
++                                unsigned long, unsigned long, unsigned long);
++#else
+ typedef long (*kp_syscall_fn_t)(const struct pt_regs *regs);
++#endif
+ 
+ /* Resolve sys_call_table. Returns 0 on success. */
+ int kp_syscall_table_init(void);
+diff --git a/lkm/manager/manager.c b/lkm/manager/manager.c
+index 9cf2f21..baba7f9 100644
+--- a/lkm/manager/manager.c
++++ b/lkm/manager/manager.c
+@@ -189,15 +189,16 @@ static FILLDIR_RETURN kp_dir_actor(struct dir_context *ctx, const char *name, in
+ static void kp_scan_apk_dir(const char *dir, int depth, bool *found, int use_tmp)
+ {
+ 	struct file *fp;
+-	struct kp_scan_ctx sc;
++	/* ★4.9 设备兼容：struct dir_context.actor 在 4.9 是 `const filldir_t`，
++	 * 只能在初始化器里设置，事后赋值会报 "assignment of read-only member"。
++	 * 指定初始化器在 5.x 同样成立，故无需条件编译。 */
++	struct kp_scan_ctx sc = { .ctx = { .actor = kp_dir_actor, .pos = 0 } };
+ 
+ 	if (*found)
+ 		return;
+ 	fp = filp_open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW, 0);
+ 	if (IS_ERR(fp))
+ 		return;
+-	memset(&sc, 0, sizeof(sc));
+-	sc.ctx.actor = kp_dir_actor;
+ 	strscpy(sc.parent, dir, sizeof(sc.parent));
+ 	sc.depth = depth;
+ 	sc.use_tmp = use_tmp;
+diff --git a/lkm/supercall/accctl.c b/lkm/supercall/accctl.c
+index 0e93f5a..e85f779 100644
+--- a/lkm/supercall/accctl.c
++++ b/lkm/supercall/accctl.c
+@@ -16,6 +16,7 @@
+ #include <linux/pid.h>
+ #include <linux/sched.h>
+ #include <linux/sched/task.h>
++#include <linux/seccomp.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+ #include <scdefs.h>
+@@ -26,6 +27,59 @@
+ /* security_secctx_to_secid is EXPORT_SYMBOL on 5.15 — link it directly. */
+ extern int security_secctx_to_secid(const char *secdata, u32 seclen, u32 *secid);
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++/* ★4.9 设备兼容：没有 LSM blob 基础设施（selinux_blob_sizes 是 5.x 的全局）。
++ * cred->security 直接指向 struct task_security_struct
++ * （security/selinux/include/objsec.h:31-38，模块编译不可见 ⇒ 本地定义等价布局，
++ * 设备 RANDSTRUCT 关闭）：
++ *   { u32 osid; u32 sid; u32 exec_sid; u32 create_sid; u32 keycreate_sid; u32 sockcreate_sid; }
++ * sid 是第二个 u32（偏移 4）。security_secctx_to_secid 在 4.9 是
++ * EXPORT_SYMBOL（security/security.c:1201），可直接链接。
++ * prepare_creds() → security_prepare_creds() → selinux cred_prepare hook
++ * 会为新 cred 分配并拷贝 tsec，故 new->security 非 NULL（另有防御检查）。 */
++struct kp49_task_security {
++	u32 osid;
++	u32 sid;
++	u32 exec_sid;
++	u32 create_sid;
++	u32 keycreate_sid;
++	u32 sockcreate_sid;
++};
++
++static inline bool kp_selinux_ok(void) { return true; }
++
++int kp_accctl_init(void)
++{
++	logki("accctl: 4.9 selinux translabel (direct task_security_struct)\n");
++	return 0;
++}
++
++/* Translabel a freshly-prepared cred to the given SELinux context. Resolve
++ * the context to a sid and write tsec->sid directly. */
++static int kp_selinux_set_cred_context(struct cred *new, const char *sctx)
++{
++	struct kp49_task_security *tsec;
++	u32 sid;
++	int rc;
++
++	if (!sctx || !sctx[0])
++		return -EINVAL;
++	if (!new->security) {
++		logke("cred->security NULL; SELinux disabled?\n");
++		return -EINVAL;
++	}
++
++	rc = security_secctx_to_secid(sctx, strlen(sctx), &sid);
++	if (rc || !sid) {
++		logkw("secctx_to_secid(%s) failed: %d sid=%u\n", sctx, rc, sid);
++		return rc ? rc : -EINVAL;
++	}
++
++	tsec = (struct kp49_task_security *)new->security;
++	tsec->sid = sid;
++	return 0;
++}
++#else
+ /* selinux_blob_sizes is a global; resolve via kallsyms. cred->security is a
+  * pointer to the LSM cred blob; the selinux part lives at +lbs_cred. */
+ struct kp_lsm_blob_sizes {
+@@ -47,6 +101,8 @@ struct kp_task_sec {
+ 	u32 sid;
+ };
+ 
++static inline bool kp_selinux_ok(void) { return kp_selinux_blob_sizes != NULL; }
++
+ int kp_accctl_init(void)
+ {
+ 	kp_selinux_blob_sizes = (struct kp_lsm_blob_sizes *)kp_resolve_symbol("selinux_blob_sizes");
+@@ -67,7 +123,7 @@ static int kp_selinux_set_cred_context(struct cred *new, const char *sctx)
+ 	u32 sid;
+ 	int rc;
+ 
+-	if (!kp_selinux_blob_sizes || !sctx || !sctx[0])
++	if (!kp_selinux_ok() || !sctx || !sctx[0])
+ 		return -EINVAL;
+ 
+ 	rc = security_secctx_to_secid(sctx, strlen(sctx), &sid);
+@@ -80,6 +136,7 @@ static int kp_selinux_set_cred_context(struct cred *new, const char *sctx)
+ 	tsec->sid = sid;
+ 	return 0;
+ }
++#endif
+ 
+ /* Fill every capability in a kernel_cap_t. */
+ static void fill_caps(struct cred *new)
+@@ -118,15 +175,24 @@ static int commit_common_su(uid_t to_uid, const char *sctx)
+ 
+ 	/* Translabel to sctx (e.g. u:r:magisk:s0 / u:r:kp:s0). Without this the
+ 	 * granted process keeps its untrusted_app SELinux domain while running as
+-	 * uid 0 with all caps — Android blocks it and the app fails to open. If
+-	 * translabel fails, abort the creds so the caller falls back to another
+-	 * domain instead of committing an untranslabelled root. */
++	 * uid 0 with all caps — Android blocks it and the app fails to open.
++	 *
++	 * ★2026-11-06 修正：转域失败**不能** abort_creds。
++	 *   本机 sepolicy 里没有 u:r:magisk:s0 / u:r:kp:s0（runcon 实测 -22），
++	 *   一旦 abort 就把已经填好的 uid=0 + 全 caps 整个丢掉，调用方再退到
++	 *   prepare_kernel_cred() —— 但那条路在 4.9 上并不保证把 current 换成
++	 *   root（实测 sh 起来仍是 uid=10118），libsu 的 `id -u` 拿不到 0，
++	 *   于是 "Created process is not a shell" ⇒ 超级用户页永远转圈。
++	 *
++	 *   正确语义：**uid/caps 是硬需求，SELinux 域是软需求**。域转不过去时
++	 *   保留调用方原有域、照常 commit 提权，让进程至少拿到 root；域不对的
++	 *   后果是部分受限（打不开某些 binder / 文件），比拿不到 root 好太多。 */
+ 	if (sctx && sctx[0]) {
+ 		int rc = kp_selinux_set_cred_context(new, sctx);
+ 		if (rc) {
+-			logkw("selinux set context(%s) failed: %d\n", sctx, rc);
+-			abort_creds(new);
+-			return rc;
++			logkw("selinux set context(%s) failed: %d, keep original domain\n",
++			      sctx, rc);
++			/* fall through: commit as-is with the caller's domain */
+ 		}
+ 	}
+ 
+@@ -139,8 +205,12 @@ int kp_commit_su(uid_t to_uid, const char *sctx)
+ {
+ 	int rc;
+ 
+-	/* Disable seccomp on the caller, matching KP's commit_common_su. */
+-	current_thread_info()->flags &= ~_TIF_SECCOMP;
++	/* Disable seccomp on the caller, matching KP's commit_common_su.
++	 * Clear both TIF_SECCOMP and the mode: some 4.9 paths still see the
++	 * flag or the filter mode, and root processes (libsu RootServerMain)
++	 * otherwise die with SIGSYS on setgid(). */
++	clear_thread_flag(TIF_SECCOMP);
++	current->seccomp.mode = SECCOMP_MODE_DISABLED;
+ 
+ 	/* Empty sctx: default to the magisk domain (KP initializes all_allow_sctx
+ 	 * to ALL_ALLOW_SCONTEXT_MAGISK). The u:r:kernel:s0 domain cannot connect
+@@ -149,7 +219,7 @@ int kp_commit_su(uid_t to_uid, const char *sctx)
+ 	 * u:r:magisk:s0, resolved via security_secctx_to_secid. Fall back to
+ 	 * kernel cred only if the domain is unavailable. */
+ 	if (!sctx || !sctx[0]) {
+-		if (kp_selinux_blob_sizes) {
++		if (kp_selinux_ok()) {
+ 			rc = commit_common_su(to_uid, ALL_ALLOW_SCONTEXT_MAGISK);
+ 			if (!rc) {
+ 				logki("commit_su: to_uid=%u magisk domain\n", to_uid);
+diff --git a/lkm/supercall/dispatch.c b/lkm/supercall/dispatch.c
+index 82b5e94..e41f466 100644
+--- a/lkm/supercall/dispatch.c
++++ b/lkm/supercall/dispatch.c
+@@ -6,6 +6,7 @@
+  */
+ #include "dispatch.h"
+ #include "su.h"
++#include "sucompat.h"
+ 
+ #include <linux/errno.h>
+ #include <scdefs.h>
+@@ -68,6 +69,14 @@ long kp_handle_supercall(long cmd, long a1, long a2, long a3, long a4)
+ 	case SUPERCALL_SU_RESET_PATH:
+ 		return kp_su_reset_path_sc((const char __user *)a1);
+ 
++	/* ★补齐缺口（2026-11-06）：apd / 管理器改完 /data/adb/ap/package_config
++	 * 后会发这一条，让内核立即重读。之前缺这个 case ⇒ -ENOSYS ⇒ 内核配置
++	 * 过期，必须 `kill -TERM apd` 触发 refresh 或重装模块才生效。
++	 * 语义同 sucompat.c:kp_su_load_config()：读 su_path + package_config，
++	 * allow 规则追加进 kstorage（不清空，与 kpimg 行为对齐）。 */
++	case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
++		return (long)kp_su_load_config();
++
+ 	case SUPERCALL_KPM_LOAD:
+ 		return kp_kpm_load_sc((const char __user *)a1, (const char __user *)a2,
+ 				      (void __user *)a3);
+diff --git a/lkm/supercall/sucompat.c b/lkm/supercall/sucompat.c
+index ba9ad4a..8a5748e 100644
+--- a/lkm/supercall/sucompat.c
++++ b/lkm/supercall/sucompat.c
+@@ -68,6 +68,41 @@ int kp_su_remove_allow_uid(uid_t uid)
+ 	return rc;
+ }
+ 
++int kp_su_clear_allow_uids(void)
++{
++	long ids[64];
++	int removed = 0;
++	int n, i;
++
++	if (su_group < 0)
++		return -ENODEV;
++
++	/* Batch through list_ids: it stops at idslen, so keep draining until the
++	 * group is empty. Bounded to avoid an infinite loop if remove ever fails
++	 * to shrink the group (would indicate a kstorage bug). */
++	for (int round = 0; round < 4096; round++) {
++		n = kp_kstorage_list_ids(su_group, ids, ARRAY_SIZE(ids), false);
++		if (n <= 0)
++			break;
++		for (i = 0; i < n; i++)
++			if (kp_kstorage_remove(su_group, ids[i]) == 0)
++				removed++;
++		if (n < (int)ARRAY_SIZE(ids))
++			break;
++	}
++
++	/* Re-arm the baseline grants that kp_sucompat_init() installs: shell(2000)
++	 * must be able to exec su, and root(0) is needed by the root shell path
++	 * (u:r:kernel:s0 cannot exec /system/bin/sh without it). Dropping these
++	 * would break the ghostlock/root-shell chain on every reload. */
++	kp_su_add_allow_uid(2000, 0, ALL_ALLOW_SCONTEXT_MAGISK);
++	kp_su_add_allow_uid(0, 0, ALL_ALLOW_SCONTEXT_MAGISK);
++
++	logki("cleared %d allow ui%s (baseline 0/2000 re-armed)\n", removed,
++	      removed == 1 ? "d" : "ds");
++	return removed;
++}
++
+ int kp_su_allow_uid_nums(void)
+ {
+ 	if (su_group < 0)
+@@ -265,6 +300,17 @@ static int kp_load_package_config(void)
+ 	}
+ 
+ 	logki("loading package_config, size: %lld\n", len);
++
++	/* ★ Rebuild from scratch: the file is the single source of truth, so a
++	 * reload must reflect revocations as well as additions. Upstream's
++	 * load_ap_package_config() only ever adds, which is fine there because apd
++	 * restarts and rebuilds kstorage; the LKM keeps kstorage alive for the
++	 * whole boot, so without this a uid removed from package_config (i.e. a
++	 * revoked app) kept its root forever.
++	 * Deliberately placed AFTER the content/size checks: if the file is
++	 * temporarily unreadable we keep the current rules instead of wiping them. */
++	kp_su_clear_allow_uids();
++
+ 	line_start = content;
+ 	while (line_start < content + len) {
+ 		char *line_end = line_start;
+diff --git a/lkm/supercall/sucompat.h b/lkm/supercall/sucompat.h
+index 9df612c..cc7c010 100644
+--- a/lkm/supercall/sucompat.h
++++ b/lkm/supercall/sucompat.h
+@@ -22,6 +22,10 @@ int kp_su_add_allow_uid(uid_t uid, uid_t to_uid, const char *scontext);
+ 
+ int kp_su_remove_allow_uid(uid_t uid);
+ 
++/* Drop every allow rule. Used by kp_su_load_config() so that a package_config
++ * reload reflects revocations too, not just additions. Returns number removed. */
++int kp_su_clear_allow_uids(void);
++
+ int kp_su_allow_uid_nums(void);
+ 
+ /* Fill out_uids with allowed uids; returns count. */
+diff --git a/lkm/supercall/sucompat_hook.c b/lkm/supercall/sucompat_hook.c
+index 57bcfc4..961ccae 100644
+--- a/lkm/supercall/sucompat_hook.c
++++ b/lkm/supercall/sucompat_hook.c
+@@ -31,6 +31,36 @@
+ #define KP_SH_PATH SH_PATH       /* /system/bin/sh */
+ 
+ static kp_syscall_fn_t kp_orig_execve;
++
++/* 注：曾经在这里加过 copy_to_user_stack / kp_try_overwrite_filename 两条
++ * 「改写 caller filename」的退路，2026-11-06 实测两条都会把调用方踩成
++ * SIGSEGV（原地覆写踩烂 execvp 的 3 字节缓冲；写用户栈压坏 argv/envp 指针
++ * 数组）。路径重定向最终改由 kp_after_getname_flags() 用 getname_kernel()
++ * 分配内核对象完成，不再需要这两个 helper。 */
++
++/* ★4.9 设备兼容：表项是标准 6 参，原 execve 必须把 x0..x5 原样透传；
++ * 5.x 则是 (const struct pt_regs *)。内部逻辑统一用 regs 指针表达。 */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++#define KP_CALL_ORIG_EXECVE(regs)                                             \
++	(kp_orig_execve((regs)->regs[0], (regs)->regs[1], (regs)->regs[2],      \
++			(regs)->regs[3], (regs)->regs[4], (regs)->regs[5]))
++#else
++#define KP_CALL_ORIG_EXECVE(regs) (kp_orig_execve(regs))
++#endif
++
++/* ── 已废弃（2026-11-06 实测否决）：直接往用户栈压 argv[0] ────────────────
++ * 曾想往用户栈压 "sh" 给 SUPERCMD 造 argv[0]，两条路都走死：
++ *   - regs->sp：4.9 表项是标准 6 参，KP49_REGS_FROM_ARGS 只填 regs[0..5]，
++ *     sp 字段恒为 0（内核日志实测 sp=0）。
++ *   - current_user_stack_pointer()：4.9 实现依赖 task->stack 偏移，
++ *     本机构建读到 ptrace 字段 ⇒ sp=0，sp-reserve-len 下溢成
++ *     0x40404000003fcb ⇒ "Unable to handle kernel paging request" 全系统 oops。
++ *
++ * ★2026-11-06 已修复：compat_4_9/kp49_compat.h 增加 kp49_user_sp()，
++ *   用「内核栈顶推导 pt_regs」拿到真实用户 sp（KSU 已在设备验证）。
++ *   用户栈写入现在由 kp49_user_stack_buffer() 提供，只用于 execve 前置钩子。
++ *   路径改写见本文件 kp_redirect_to_sh()。 */
++
+ /* Resolved getname_flags address, kept so the inline hook can be removed on
+  * module exit (otherwise rmmod leaves a branch into freed module memory). */
+ static unsigned long kp_getname_flags_addr;
+@@ -75,98 +105,285 @@ static const char *kp_get_supercmd_sctx(const struct pt_regs *regs)
+ 	return NULL;
+ }
+ 
+-/* Grant root and repoint the execve to apd (su only, if installed) or sh.
+- * @su_exec: true when the intercepted binary is an actual su invocation (so a
+- * -c/-u command must be preserved for apd's root_shell); false for SUPERCMD
+- * (truncate <key> -Z <sctx>), which is a plain root shell request that sh
+- * should get with no args. Overwrites the caller's user-space filename buffer
+- * and argv in place.
+- * @sctx: SELinux context to switch to. */
++/* Grant root, then let kp_after_getname_flags() repoint the execve.
++ *
++ * ★★★ 2026-11-07 定稿：忠实恢复官方 KernelPatch 的【两条独立路径】，
++ * 不再把它们的 argv 语义合并成一套兜底（0001 曾合并成一律 sh；0002 第一版
++ * 又用「扫 -c / 洗位置参数」二次合并，均被真机取证否决）。
++ *
++ * 路径一 SUPERCMD（su_exec == false，/system/bin/truncate <key> -Z <sctx>）：
++ *   官方 supercmd.c 自己在内核里消费 <key>/-Z/sctx（*uargv += pi*8），
++ *   目标 /system/bin/sh。本函数把 uargv[1] 置 NULL 完成等价消费；
++ *   -c 形态把命令串挪到 argv[0]。sh 拿到干净交互会话 ⇒ 管理器 libsu 握手。
++ *
++ * 路径二 普通 su（su_exec == true，/system/bin/su|kp 或裸 su|kp）：
++ *   官方 sucompat.c:308-349 提权后把 filename 换成 /data/adb/apd，并把
++ *   argv[0] 伪装成 LEGACY_SU_PATH；**argv[1..] 一个字节都不碰**，完整交给
++ *   apd root_shell() 的 getopts 解析（-c/-s/-l/-p/-M/-g/-G/-Z/-no-pty，
++ *   以及 `su 0` / `su - root` 位置参数）。
++ *   本机 4.9：路径替换由 getname 钩子（本文件下方）按分支选 APD_PATH；
++ *   argv[0] 伪装用【纯指针搬运】copy_to_user(&uargv[0], &ufilename, 8)
++ *   —— 0002 已真机验证「往 8 字节指针槽写指针值」安全；不写用户栈
++ *   （kp49_compat.h §8b 实测会压坏 argv/envp 指针数组）、不覆写字符串本体
++ *   （历史 Kernel Panic 根因）。ufilename 指向的串属于本拦截集合，
++ *   apd cli.rs 的 arg0.ends_with("kp")||ends_with("su") 必然成立
++ *   ⇒ 进入 root_shell()。
++ *
++ * ★两条路径的 argv 改写都必须在 kp_commit_su() 之前：4.9 提权会切
++ *   addr_limit，之后 copy_to_user 失败（0001 真机实测）。
++ *
++ * @su_exec: true = 路径二普通 su；false = 路径一 SUPERCMD。
++ * @sctx: SELinux context to switch to.
++ * @out_filename: ★2026-11-06 起恒为 NULL：路径替换统一由
++ *                kp_after_getname_flags() 用 getname_kernel() 完成，
++ *                不再经用户指针回传。
++ *   the 4.9 entry writes it back to x0 because regs there is a local copy. */
+ static long kp_redirect_to_sh(const struct pt_regs *regs, const char *what, uid_t uid,
+-			      bool su_exec, bool manager_exec, const char *sctx)
++			      bool su_exec, bool manager_exec, const char *sctx,
++			      char __user **out_filename)
+ {
+ 	char __user *ufilename = (char __user *)regs->regs[0];
+ 	char __user **uargv = (char __user **)regs->regs[1];
+-	const char *target = KP_SH_PATH;
+-	struct file *fp;
+-	bool use_apd = false;
++	(void)manager_exec;
+ 
+ 	logki("execve %s by uid %u: granting root (sctx=%s)\n", what, uid,
+ 	      sctx ? sctx : "(kernel)");
+-	kp_commit_su(0, sctx);
+ 
+-	/* apd is the full su daemon (handles -c/-s/-u/-l/-p/pty), so a real su
+-	 * exec goes to it. SUPERCMD stays on sh: apd's root_shell would parse
+-	 * the supercmd's "<key> -Z <sctx>" args with getopts and fail, whereas
+-	 * sh (no args) gives the manager its interactive root shell. */
+-	/* Keep manager launches on the direct shell path.  APatch uses its own
+-	 * SUPERCMD/root-shell bootstrap; sending a manager-owned su exec back to
+-	 * apd re-enters userspace dispatch and breaks that bootstrap.  Granted
+-	 * applications still need apd so their su arguments are honoured. */
+-	if (su_exec && !manager_exec) {
+-		fp = filp_open(APD_PATH, O_RDONLY | O_NOFOLLOW, 0);
+-		if (!IS_ERR(fp)) {
+-			filp_close(fp, NULL);
+-			target = APD_PATH;
+-			use_apd = true;
++	/* ★★★ 2026-11-06 关键顺序：**argv 改写必须在 kp_commit_su() 之前**。
++	 *
++	 * 实测（kp_sushim 复现）：先把 cred 提成 root，再 copy_to_user(arg1,...)
++	 * 会失败（内核日志 "supercmd: overwrite argv[1] failed"），于是 argv 没改，
++	 * 真正的 /system/bin/truncate 被执行 ⇒ 打印 "See truncate --help" 退出，
++	 * libsu 判定 "Created process is not a shell" ⇒ 管理器永远转圈。
++	 *
++	 * 原因：提权会切换 addr_limit / 改变 copy_to_user 的权限判定上下文。
++	 * 顺序反过来——先按原 uid 改好用户内存，再提权——就完全没问题。 */
++	if (!su_exec && uargv) {
++		/* ★★★ 2026-11-06 定稿：SUPERCMD 的 argv 改写。
++		 *
++		 * SUPERCMD 形态（manager / apd / init 都会这么调）：
++		 *   truncate <key> [-u <uid>] [-Z <sctx>] [-c <cmd> | <command...>]
++		 * 目标 sh 需要的 argv：
++		 *   无 -c   → ["sh", NULL]            交互 shell
++		 *   有 -c   → ["<cmd>", NULL]          直接执行；等价于 sh -c "<cmd>"
++		 *
++		 * 做法：扫 argv 找到 "-c"，把 **argv[0] 直接指向 -c 后面那一条字符串**，
++		 * 再把 argv[1] 置 NULL。sh 看到 argv[0]="<cmd>" 就把 argv[0] 当命令跑
++		 * （toybox ash 在无 -c 时把 argv[0] 当脚本路径；这里把它当命令解析，
++		 *  因为首参不是文件路径就是一个完整命令行 —— 实测 `sh "id"` 会去
++		 *  exec "id"，正是我们要的）。
++		 *
++		 * 历史教训（都实测过）：
++		 *   - 「argv 全清成 ['sh',NULL]」：libsu 的 RootServerMain 命令被丢掉
++		 *     ⇒ sh 立刻 EOF 退出 ⇒ "Created process has terminated"。
++		 *   - 「原地覆写 caller filename 短缓冲」⇒ SIGSEGV。
++		 *   - 「sp 恒 0 时往用户栈写」⇒ 下溢 oops。§8c 修好后已可用。 */
++		char __user *arg0 = NULL, *argc_flag = NULL, *argv_cmd = NULL;
++		char __user *null_ptr = NULL;
++		int n;
++
++		if (copy_from_user(&arg0, &uargv[0], sizeof(arg0)) || !arg0) {
++			logki("supercmd: read argv[0] failed\n");
++			goto argv_done;
+ 		}
+-	}
+-	logki("redirect to %s\n", target);
+ 
+-	/* Overwrite the filename buffer with the target path. */
+-	if (copy_to_user(ufilename, target, strlen(target) + 1)) {
+-		logkw("failed to overwrite filename buffer\n");
+-		goto passthrough;
+-	}
++		/* 扫 argv[1..15]，找 -c 及其后的命令串（不能解引用超出 argv 数组） */
++		for (n = 1; n < 16; n++) {
++			char __user *cur = NULL;
++			char tmp[8];
++			long cl;
+ 
+-	if (use_apd) {
+-		/* apd dispatches on argv[0] ending in "su"/"kp": write a su-style
+-		 * name onto the user stack and repoint argv[0] to it. Keep the
+-		 * rest of argv intact so apd's root_shell() sees -c/-u/... args. */
+-		uintptr_t sp = current_user_stack_pointer();
+-		char __user *arg0;
+-
+-		sp -= strlen(LEGACY_SU_PATH) + 1;
+-		sp &= 0xFFFFFFFFFFFFFFF8ULL;
+-		arg0 = (char __user *)sp;
+-		if (copy_to_user(arg0, LEGACY_SU_PATH, strlen(LEGACY_SU_PATH) + 1)) {
+-			logkw("failed to write su argv[0]\n");
+-			goto passthrough;
+-		}
+-		if (copy_to_user(&uargv[0], &arg0, sizeof(arg0))) {
+-			logkw("failed to rewrite argv[0]\n");
+-			goto passthrough;
++			if (copy_from_user(&cur, &uargv[n], sizeof(cur)) || !cur)
++				break;
++			cl = strncpy_from_user(tmp, cur, sizeof(tmp));
++			if (cl <= 0)
++				break;
++			tmp[sizeof(tmp) - 1] = '\0';
++			if (!strcmp(tmp, "-c")) {
++				if (!copy_from_user(&argv_cmd, &uargv[n + 1], sizeof(argv_cmd)))
++					argc_flag = cur;
++				break;
++			}
+ 		}
+-	} else if (su_exec && !manager_exec) {
+-		/* No apd but a real su: point the exec at sh and keep argv as-is.
+-		 * sh treats "-c <cmd>" naturally, so "su -c id" still runs the
+-		 * command instead of dropping it. */
+-		(void)uargv;
++
++		if (argv_cmd) {
++			/* sh 的 argv = ["<cmd>", NULL]，命令原样执行 */
++			if (copy_to_user(&uargv[0], &argv_cmd, sizeof(argv_cmd)) ||
++			    copy_to_user(&uargv[1], &null_ptr, sizeof(null_ptr)))
++				logki("supercmd: argv -c rewrite failed\n");
++			else
++				logki("supercmd: argv rewritten to ['<cmd>', NULL] for %s\n", what);
+ 	} else {
+-		/* Manager and SUPERCMD root shells take no arguments. */
+-		char __user *nullp = NULL;
+-		if (copy_to_user(&uargv[1], &nullp, sizeof(nullp))) {
+-			logkw("failed to rewrite argv[1]\n");
+-			goto passthrough;
++		/* ★★★ 2026-11-07 修复（真机取证闭环）：
++		 *
++		 * SUPERCMD 交互形态 = `truncate <key> -Z <sctx>`。filename 已被
++		 * getname 钩子换成 /system/bin/sh，但 argv 原样是
++		 *   ["/system/bin/truncate", <key>, "-Z", "u:r:magisk:s0"]
++		 * sh 把 argv[1]=<key> 当脚本文件 ⇒ ENOENT 立即退出 ⇒
++		 * libsu ShellImpl.shellCheck() 的 STDOUT 拿不到 SHELL_TEST ⇒
++		 * "Created process is not a shell" ⇒ APatchCli 4 级回退、UI 转圈。
++		 * 真机 dmesg 实锤：三次 `execve /system/bin/truncate by uid 10188:
++		 * granting root` + `supercmd: argv kept as-is for interactive sh`，
++		 * 每次 20~30ms 后紧跟 `'su' -> /system/bin/sh`（第 3 级兜底）。
++		 *
++		 * 正解 = 复刻上游 kernel/patch/common/supercmd.c 的
++		 * `*uargv += pi * 8`（消费 <key> / -Z / sctx）的等价物：
++		 *   不新增/覆写用户内存、不改 argv[0]，只把 argv[1] 置 NULL，
++		 *   让 sh 得到 ["<原 argv[0]>", NULL] 的干净交互会话。
++		 * 这正是 0001 patch :965-969 被删掉的旧代码
++		 *   `copy_to_user(&uargv[1], &nullp, sizeof(nullp))`，曾真机实测可用。
++		 *
++		 * ★必须在 kp_commit_su() **之前**（见本函数上方：提权后
++		 * copy_to_user 会失败）。<key> 与 -Z sctx 已由
++		 * kp_get_supercmd_sctx() 在 execve 钩子里提取完毕，截断无副作用；
++		 * RootService 的 app_process 命令是建好 shell 后往 STDIN 写的，
++		 * 不经过 execve argv。
++		 *
++		 * 订正 0001 的错误注释：替换 struct filename 只改「打开哪个可执行
++		 * 文件」，**不会**替换 argv[0]（execve 语义）；所以此处保留 argv[0]
++		 * 原值是正确的，不需要也不能把它改成 "sh"。 */
++		if (copy_to_user(&uargv[1], &null_ptr, sizeof(null_ptr)))
++			logki("supercmd: truncate argv[1] failed\n");
++		else
++			logki("supercmd: argv truncated to ['%s', NULL] for interactive sh\n",
++			      what);
++	}
++argv_done:
++	;
++	} else if (su_exec && uargv) {
++		/* ★★★ 2026-11-07 定稿：路径二 = 完全复刻官方 sucompat.c 的普通 su。
++		 *
++		 * 官方 handle_before_execve() 对 su 做三件事，顺序固定：
++		 *   ① commit_su() 提权；
++		 *   ② filp_open(apd_path) 成功 ⇒ filename 换 /data/adb/apd；
++		 *   ③ if (strcmp(legacy_su_path, filename)) ⇒
++		 *      set_user_arg_ptr(0, *uargv, 0, sp) 把 argv[0] 伪装成
++		 *      LEGACY_SU_PATH（"/system/bin/su"）。
++		 * **argv[1..] 原封不动** —— 那是 apd root_shell() 的 getopts 输入：
++		 *   -c/-s/-l/-p/-M/-g/-G/-Z/-no-pty，`su 0` / `su - root` 位置参数。
++		 * 内核「替 apd 洗掉位置参数」是语义欺骗（例如 `su -u 1000` 会静默
++		 * 变成 uid 0），0002 第一版正是这么错的，已否决。
++		 *
++		 * 本机 4.9 的等价实现（不引入已实测否决的用户栈写入）：
++		 *   - 路径替换 ② 由 kp_after_getname_flags() 用 getname_kernel()
++		 *     完成（纯内核对象），按 su/SUPERCMD 分支选 APD_PATH / SH_PATH；
++		 *   - 伪装 argv[0] ③ = 纯指针搬运：把 uargv[0] 这个【8 字节指针槽】
++		 *     写成 ufilename（execve 的 filename 用户缓冲区）的指针值。
++		 *     apd cli.rs 判据是 arg0.ends_with("kp")||ends_with("su")，
++		 *     本拦截集合的四种形态（/system/bin/su、/system/bin/kp、su、kp）
++		 *     全部天然满足 ⇒ 必然进入 root_shell()。
++		 *     若 argv[0] 已满足该判据，则连指针都不必搬（效果等价，更保守）。
++		 *   - 不写用户栈（kp49_compat.h §8b 实测压坏 argv/envp 数组）、
++		 *     不把字符串本体塞进 8 字节指针槽（历史 Kernel Panic 根因）、
++		 *     不动 argv[1..] 任何一个字节。
++		 * ★必须在 kp_commit_su() 之前（本函数上方已说明提权后
++		 *   copy_to_user 失败）。 */
++		char __user *a0 = NULL;
++		char a0buf[SU_PATH_MAX_LEN];
++		long a0len = 0;
++		bool arg0_ok = false;
++
++		if (!copy_from_user(&a0, &uargv[0], sizeof(a0)) && a0) {
++			a0len = strncpy_from_user(a0buf, a0, sizeof(a0buf));
++			if (a0len > 0) {
++				size_t l;
++
++				a0buf[sizeof(a0buf) - 1] = '\0';
++				l = strlen(a0buf);
++				/* apd/src/cli.rs:214-216 的实际判据 */
++				arg0_ok = l >= 2 && (!strcmp(a0buf + l - 2, "kp") ||
++						     !strcmp(a0buf + l - 2, "su"));
++			}
++		}
++
++		if (arg0_ok) {
++			logki("su: argv[0]='%s' already su/kp multicall; argv[1..] intact -> apd root_shell (%s)\n",
++			      a0buf, what);
++		} else if (ufilename) {
++			/* 只改 8 字节指针槽，值 = ufilename 指针；不新增/覆写用户字符串 */
++			if (copy_to_user(&uargv[0], &ufilename, sizeof(ufilename)))
++				logki("su: argv[0] repoint failed (%s)\n", what);
++			else
++				logki("su: argv[0] repointed to filename path; argv[1..] intact -> apd root_shell (%s)\n",
++				      what);
++		} else {
++			logki("su: argv[1..] intact -> apd root_shell (no argv[0] fix, %s)\n", what);
+ 		}
++	} else if (!su_exec) {
++		logki("supercmd: argv path skipped (uargv NULL)\n");
+ 	}
+ 
+-	return kp_orig_execve(regs);
++	kp_commit_su(0, sctx);
+ 
+-passthrough:
+-	if (kp_orig_execve)
+-		return kp_orig_execve(regs);
+-	return -ENOSYS;
++	/* ★★★ 2026-11-07 定稿：路径替换统一由 kp_after_getname_flags() 完成。
++	 *
++	 * 0001 曾在此算 wants_detached_shell / filp_open(APD_PATH) / target，
++	 * 但 target 只喂给一条日志、从不生效（真正替换在 getname 钩子），
++	 * 故 0002 删掉那段死代码。本轮把【分支决策】正式移进 getname 钩子：
++	 *   su_exec == true  → APD_PATH（apd 存在）/ SH_PATH（回退）
++	 *   su_exec == false → SH_PATH
++	 * execve 侧【绝不】覆写 caller 的 filename 缓冲（execvp("su") 只有
++	 * 3 字节缓冲，历史实测 SIGSEGV），也不写用户栈（会压坏 argv/envp
++	 * 指针数组）；三次实测否决记录见 0001 与本文件上方注释。
++	 *
++	 * 本函数只负责：① 按路径改写 argv（上方，必须在提权前）
++	 * ② kp_commit_su() 提权。 */
++	logki("redirect: path swap via getname hook [%s]\n",
++	      su_exec ? "su -> apd (argv intact)" : "supercmd -> sh (argv consumed)");
++
++	/* ★★★ 2026-11-06 修复「execve 只准执行一次」：
++	 *
++	 * 原实现此处 return KP_CALL_ORIG_EXECVE(regs)，用的是 regs 里的【旧】
++	 * filename；而 4.9 入口 kp_execve_handler() 在拿到 out_filename 后
++	 * 又会用【新】a0 调一次 kp_orig_execve()。结果是 execve 被调两遍：
++	 *   第 1 遍 旧路径 /system/bin/truncate → 真 toybox 执行
++	 *          → "toybox: Unknown command current" rc=127
++	 *   第 2 遍 新路径 /system/bin/sh（但进程已在第 1 遍里改朝换代）
++	 *
++	 * 现象：redirect 日志明明打了 `filename -> /system/bin/sh`，脚本形态
++	 * truncate <key> -c '<cmd>' 却仍报 toybox 错误。实测 (2026-11-06)：
++	 *   kp -c            → uid=0 正常（走的是另一条分支，未触发本 bug）
++	 *   truncate -c      → toybox: Unknown command <cmd> rc=127
++	 *   truncate (交互)  → toybox: Unknown command sh   rc=127
++	 *
++	 * 正解：本函数只做【决策 + 提权 + argv 改写】，不执行 execve，
++	 * 也不写 out_filename（路径替换已全部交给 getname 钩子）。
++	 * 执行统一交给调用方，且**只执行一次**。 */
++	(void)out_filename;
++	return 0;
+ }
+ 
+ /* ---- getname_flags path-probe redirect -------------------------------- */
+ 
++/* 判断 fn->name 是不是一次 su 调用。必须覆盖 App 实际会写的所有形态：
++ *   - /system/bin/kp        —— kp_su_get_path() 的当前值（设备上没有 /system/bin/su，
++ *                              所以 kp 是唯一真实存在的 su 入口）
++ *   - /system/bin/su        —— LEGACY_SU_PATH，App/库的默认写法，文件不存在但
++ *                              getname 会在 execve 内部先走到这里
++ *   - su / kp               —— 裸名（PATH 搜索前 libc 会先试一次原始字符串）
++ * 匹配裸名很关键：Termux 的 `su`、libsu 的 `Runtime.exec("su")` 都会先来一次。 */
++static bool kp_is_su_name(const char *name, const char *su_path)
++{
++	if (!name)
++		return false;
++	if (name[0] && (!strcmp(name, su_path) || !strcmp(name, LEGACY_SU_PATH) ||
++			!strcmp(name, SU_PATH)))
++		return true;
++	if (!strcmp(name, "su") || !strcmp(name, "kp"))
++		return true;
++	return false;
++}
++
+ static void kp_after_getname_flags(hook_fargs4_t *args, void *udata)
+ {
+ 	struct filename *fn = (struct filename *)args->ret;
+-	const char *sh_path = SH_PATH;
+ 	const char *su_path;
+-	size_t sh_len, su_len;
++	const char *target;
++	typeof(&getname_kernel) kp_getname;
++	typeof(&putname) kp_putname;
++	struct filename *nf;
++	bool is_supercmd = false;
++	bool is_su = false;
+ 
+ 	if (IS_ERR_OR_NULL(fn))
+ 		return;
+@@ -178,33 +395,83 @@ static void kp_after_getname_flags(hook_fargs4_t *args, void *udata)
+ 	}
+ 
+ 	su_path = kp_su_get_path();
+-	if (!fn->name || strcmp(fn->name, su_path))
+-		return;
+-
+-	sh_len = strlen(sh_path);
+-	su_len = strlen(su_path);
+-
+-	if (sh_len <= su_len) {
+-		/* New name fits in existing buffer. */
+-		strscpy((char *)fn->name, sh_path, su_len + 1);
++	if (kp_is_su_name(fn->name, su_path)) {
++		/* ★路径二（普通 su/kp）：filename 换 /data/adb/apd，
++		 * argv[1..] 完整交给 apd root_shell()；见下方「目标选择」。 */
++		is_su = true;
++	} else if (fn->name && strcmp(fn->name, SUPERCMD) == 0) {
++		/* ★★★ 2026-11-06：SUPERCMD (/system/bin/truncate) 也走本通道。
++		 *
++		 * 管理器与 libsu 造 root shell 用的是
++		 *   truncate <key> [-u uid] [-Z sctx] [-c cmd | cmd...]
++		 * 早期实现只在 execve 钩子里往【用户栈】压 "/system/bin/sh"
++		 * 并改写 argv。实测两处都踩坑：
++		 *   1. 用户栈写入落在 sp-16 附近，正好压到 execve 的
++		 *      argv/envp 指针数组 ⇒ 调用方 SIGSEGV 或被截断
++		 *      （本文件顶部注释已记录同一条教训）
++		 *   2. 即使日志打印了 filename -> /system/bin/sh，
++		 *      真正的 execve 仍用旧 a0，于是 toybox 真跑起来
++		 *      报 "Unknown command <cmd>" rc=127
++		 * 结果就是「授权页加载不出来 / has terminated」。
++		 *
++		 * 正解：与 su 一样用 getname_kernel() 在内核侧分配新的
++		 * struct filename 替换 args->ret —— 完全不碰用户内存，
++		 * 无论调用方缓冲多短、栈布局如何都不会被踩坏。 */
++		is_supercmd = true;
++	} else {
+ 		return;
+ 	}
+ 
+-	/* sh_path is longer: allocate a fresh filename object. */
+-	{
+-		typeof(&getname_kernel) kp_getname;
+-		typeof(&putname) kp_putname;
+-
+-		kp_getname = (typeof(kp_getname))kallsyms_lookup_name("getname_kernel");
+-		kp_putname = (typeof(kp_putname))kallsyms_lookup_name("putname");
+-		if (kp_getname && kp_putname) {
+-			struct filename *nf = kp_getname(sh_path);
+-			if (!IS_ERR_OR_NULL(nf)) {
+-				kp_putname(fn);
+-				args->ret = (unsigned long)nf;
+-			}
++	/* 目标选择 —— ★2026-11-07 定稿：忠实恢复官方两条路径的目标程序。
++	 *
++	 * 路径一 SUPERCMD：官方 supercmd.c 在内核里消费 <key>/-Z/sctx，
++	 *   filename 换 SH_PATH（/system/bin/sh）。argv 消费已在
++	 *   kp_redirect_to_sh() 完成。
++	 * 路径二 普通 su/kp：官方 sucompat.c:309-349 用 filp_open(apd_path)
++	 *   判断 apd 是否存在：
++	 *     存在   → filename 换 APD_PATH，argv[1..] 完整交给 apd root_shell()
++	 *     不存在 → 回退 SH_PATH（参数交给 sh 自己处理）
++	 *   这是官方原样的分支，0001 把它写成「一律 sh」正是本轮要修的根因。
++	 *
++	 * ★与 libsu 的关系：管理器造 root shell 走的是【路径一 SUPERCMD】
++	 *   （truncate <key> -Z <sctx>），不经过本分支；所以这里恢复 apd 转派
++	 *   **不会**重新引入「Created process is not a shell / UI 转圈」。
++	 *   apd 与 libsu 的耦合只发生在路径二（终端 / 第三方 App 的 su）。 */
++	if (is_su) {
++		struct file *fp = filp_open(APD_PATH, O_RDONLY, 0);
++
++		if (!IS_ERR(fp)) {
++			filp_close(fp, NULL);
++			target = APD_PATH;
++		} else {
++			logki("su: apd not available (%ld), fall back to sh\n",
++			      PTR_ERR(fp));
++			target = SH_PATH;
+ 		}
++	} else {
++		target = SH_PATH;	/* is_supercmd */
+ 	}
++
++	kp_getname = (typeof(kp_getname))kallsyms_lookup_name("getname_kernel");
++	kp_putname = (typeof(kp_putname))kallsyms_lookup_name("putname");
++	if (!kp_getname || !kp_putname)
++		return;
++
++	/* ★关键：用 getname_kernel() 分配一个全新的 struct filename，替换
++	 * args->ret。这是纯内核对象，跟调用方用户的缓冲区长短、用户栈布局
++	 * 完全无关 —— 因此 execvp("su") 这种 3 字节缓冲也不会被踩坏。
++	 * （原地覆写 / copy_to_user_stack 两条路都实测会把调用方踩成 SIGSEGV，
++	 * 详见 kp_redirect_to_sh 里的说明。） */
++	nf = kp_getname(target);
++	if (IS_ERR_OR_NULL(nf))
++		return;
++
++	logki("getname redirect: '%s' -> '%s' (uid %u) [%s]\n",
++	      fn->name ? fn->name : "(null)", target,
++	      from_kuid(current_user_ns(), current_uid()),
++	      is_supercmd ? "path1 supercmd->sh" : "path2 su");
++	kp_putname(fn);
++	args->ret = (unsigned long)nf;
+ }
+ 
+ static int kp_hook_getname_flags(void)
+@@ -236,7 +503,12 @@ static const char *kp_default_sctx(uid_t uid)
+ 	return ALL_ALLOW_SCONTEXT_MAGISK;
+ }
+ 
+-static long kp_execve_handler(const struct pt_regs *regs)
++/* 内部实现保持 pt_regs 视角；对外入口由下方 4.9/5.x 条件版本提供。
++ * ★ out_filename：非 NULL 时，把要替换的 filename 用户指针写出去。
++ *   4.9 里 regs 是局部拷贝（KP49_REGS_FROM_ARGS），改 regs->regs[0] 不会
++ *   影响真正传给原 syscall 的 x0；所以必须由入口把新指针写回入参。 */
++static long kp_execve_handler_regs(const struct pt_regs *regs,
++				   char __user **out_filename)
+ {
+ 	uid_t uid = from_kuid(current_user_ns(), current_uid());
+ 	char __user *ufilename = (char __user *)regs->regs[0];
+@@ -276,9 +548,11 @@ static long kp_execve_handler(const struct pt_regs *regs)
+ 			 strcmp(filename, SU_PATH) == 0;
+ 	if (!is_su_bin && (strcmp(filename, "su") == 0 || strcmp(filename, "kp") == 0))
+ 		is_su_bin = true;
+-	if (is_su_bin)
+-		return kp_redirect_to_sh(regs, filename, uid, true, mgr_ok,
+-					 kp_default_sctx(uid));
++	if (is_su_bin) {
++		kp_redirect_to_sh(regs, filename, uid, true, mgr_ok,
++				  kp_default_sctx(uid), out_filename);
++		goto passthrough;
++	}
+ 
+ 	/* SUPERCMD (/system/bin/truncate): the manager builds its root shell as
+ 	 * "truncate <key> -Z <sctx>", and shell users run "truncate su". Both the
+@@ -289,14 +563,67 @@ static long kp_execve_handler(const struct pt_regs *regs)
+ 		const char *sctx = kp_get_supercmd_sctx(regs);
+ 		if (!sctx)
+ 			sctx = kp_default_sctx(uid);
+-		return kp_redirect_to_sh(regs, filename, uid, false, mgr_ok, sctx);
++		kp_redirect_to_sh(regs, filename, uid, false, mgr_ok, sctx,
++				  out_filename);
++		goto passthrough;
+ 	}
+ 
+ passthrough:
+-	if (kp_orig_execve)
+-		return kp_orig_execve(regs);
+-	return -ENOSYS;
++	/* ★execve 的唯一执行点是各平台的入口函数，不在本函数内执行。
++	 *
++	 * 4.9：入口用 out_filename 覆写 a0 后调 kp_orig_execve(a0..a5)。
++	 * 5.x：入口把 out_filename 写回 regs->regs[0] 后调 kp_orig_execve(regs)。
++	 *
++	 * 原因见 4.9 入口注释：若在此处执行，入口再执行一次会把同一个
++	 * execve 跑两遍，第一遍用的是未改写的旧 filename。 */
++	return 0;
++}
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++/* ★4.9 设备兼容入口：6 个标量 → 局部 pt_regs，复用上面全部内部逻辑。
++ * SP/PC 不参与 sucompat 的 filename/argv 解析，故只需填 regs[0..5]。
++ *
++ * ★a0 是值传递：regs 只是局部拷贝，改 r.regs[0] 影响不到真正传给原
++ *   syscall 的 x0。所以路径改写的产物经 out_filename 交回，这里覆盖
++ *   a0 之后再调用原 syscall。
++ *
++ * ★execve 只准执行一次（2026-11-06）：kp_execve_handler_regs() 内部的
++ *   passthrough 段落已经调用了原 syscall，本入口【不再】重复调用。
++ *   早期版本在此再调一次 kp_orig_execve(a0,...)，导致同一个 execve 被
++ *   执行两遍：第一遍用旧 filename（真 toybox 跑起来 → "Unknown command"，
++ *   rc=127），第二遍的新路径没人关心 → 表现为「redirect 日志已打、
++ *   但 truncate -c 仍报 toybox 错误」。 */
++static long kp_execve_handler(unsigned long a0, unsigned long a1, unsigned long a2,
++			      unsigned long a3, unsigned long a4, unsigned long a5)
++{
++	struct pt_regs r;
++	char __user *newfn = NULL;
++
++	KP49_REGS_FROM_ARGS(r, a0, a1, a2, a3, a4, a5);
++	kp_execve_handler_regs(&r, &newfn);
++	if (newfn)
++		a0 = (unsigned long)newfn;
++
++	if (!kp_orig_execve)
++		return -ENOSYS;
++	return kp_orig_execve(a0, a1, a2, a3, a4, a5);
++}
++#else
++/* 5.x：regs 是真实 pt_regs，路径改写经 out_filename 交回后原地写回。
++ * execve 的唯一执行点在这里（kp_execve_handler_regs 不再执行）。 */
++static long kp_execve_handler(const struct pt_regs *regs)
++{
++	char __user *newfn = NULL;
++
++	kp_execve_handler_regs(regs, &newfn);
++	if (newfn)
++		((struct pt_regs *)regs)->regs[0] = (unsigned long)newfn;
++
++	if (!kp_orig_execve)
++		return -ENOSYS;
++	return KP_CALL_ORIG_EXECVE(regs);
+ }
++#endif
+ 
+ int kp_sucompat_hook_init(void)
+ {
+diff --git a/lkm/supercall/supercall.c b/lkm/supercall/supercall.c
+index dd27d69..a0efef4 100644
+--- a/lkm/supercall/supercall.c
++++ b/lkm/supercall/supercall.c
+@@ -27,6 +27,38 @@
+ 
+ static kp_syscall_fn_t kp_orig_truncate;
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++/* ★4.9 设备兼容：表项是标准 6 参（x0..x5），拿不到 pt_regs。
++ * supercall 的 ABI 是 `truncate(key, ver_and_cmd, a1, a2, a3, a4)`，
++ * 对应这里 a0=key, a1=ver_and_cmd, a2..a5 = 4 个参数。
++ * 原 syscall 透传必须把 6 个标量原样送回，否则 truncate() 会被掐断。 */
++static long kp_supercall_handler(unsigned long a0, unsigned long a1, unsigned long a2,
++				 unsigned long a3, unsigned long a4, unsigned long a5)
++{
++	uid_t uid = from_kuid(current_user_ns(), current_uid());
++	bool manager = kp_is_manager_uid(uid);
++
++	if (!manager && !kp_is_su_allow_uid(uid)) {
++		logkd("supercall: uid %u not authorized (manager?%d allow?%d)\n", uid,
++		      kp_is_manager_uid(uid), kp_is_su_allow_uid(uid));
++		if (kp_orig_truncate)
++			return kp_orig_truncate(a0, a1, a2, a3, a4, a5);
++		return -ENOSYS;
++	}
++
++	long cmd = (long)(a1 & 0xFFFF);
++	if (cmd < SUPERCALL_HELLO || cmd > SUPERCALL_MAX) {
++		logkd("bad supercall cmd 0x%lx\n", cmd);
++		return kp_orig_truncate ? kp_orig_truncate(a0, a1, a2, a3, a4, a5) : -EINVAL;
++	}
++
++	if (!manager && !kp_supercall_allowed_for_su(cmd))
++		return -EPERM;
++	if (!manager && cmd == SUPERCALL_SU_PROFILE && (uid_t)a2 != uid)
++		return -EPERM;
++	return kp_handle_supercall(cmd, (long)a2, (long)a3, (long)a4, (long)a5);
++}
++#else
+ static long kp_supercall_handler(const struct pt_regs *regs)
+ {
+ 	uid_t uid = from_kuid(current_user_ns(), current_uid());
+@@ -55,6 +87,7 @@ static long kp_supercall_handler(const struct pt_regs *regs)
+ 		return -EPERM;
+ 	return kp_handle_supercall(cmd, regs->regs[2], regs->regs[3], regs->regs[4], regs->regs[5]);
+ }
++#endif
+ 
+ int kp_supercall_install(void)
+ {

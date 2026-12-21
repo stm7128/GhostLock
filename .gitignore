@@ -2,3 +2,13 @@ build/
 dist/
 out/
 boot.img
+
+# local agent instructions / signing keys / editor files
+AGENTS.md
+app/debug.keystore
+*.keystore
+*.jks
+*.idsig
+.DS_Store
+__pycache__/
+*.pyc

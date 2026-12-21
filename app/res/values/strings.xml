@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XZ3 GhostLock</string>
+
+    <string name="section_status">STATUS</string>
+    <string name="section_actions">ACTIONS</string>
+    <string name="section_log">LOG</string>
+
+    <string name="label_apatch_manager">APatch Manager</string>
+    <string name="label_helper">Helper</string>
+    <string name="badge_installed">Installed</string>
+    <string name="badge_not_installed">Not installed</string>
+    <string name="badge_present">Present</string>
+    <string name="badge_missing">Missing</string>
+    <string name="badge_idle">Ready</string>
+    <string name="badge_running">Running</string>
+
+    <string name="btn_run_primary">Run One-Shot</string>
+    <string name="btn_install_apatch">Install APatch</string>
+    <string name="btn_open_apatch">Open APatch</string>
+    <string name="btn_clear_log">Clear</string>
+
+    <string name="status_ready">Ready: run one-shot to enable root + APatch</string>
+    <string name="log_empty_hint">No log output yet.</string>
+</resources>

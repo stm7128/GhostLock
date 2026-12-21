@@ -1,0 +1,11 @@
+# Large binary artifacts / extracted kernel images (reproducible from SIN)
+artifacts/
+
+# Compiled host/device helper binaries and Python caches
+tools/bin/
+tools/__pycache__/
+__pycache__/
+
+# Runtime logs / temporary state
+logs/
+*.log

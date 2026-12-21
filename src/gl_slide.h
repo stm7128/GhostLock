@@ -295,10 +295,9 @@ static uint64_t gl_bootid_read_slide(uint64_t anchor_link) {
     if (leaked < GL_SLIDE_TEXT_LOW || leaked >= GL_KPTR_HIGH)
         return GL_SLIDE_BAD;
     uint64_t slide = leaked - anchor_link;
-    if ((slide & 0xffffull) != 0)
+    if ((slide & 0x1fffffull) != 0)
         return GL_SLIDE_BAD;
-    int64_t signed_slide = (int64_t)slide;
-    if (signed_slide > 0x40000000 || signed_slide < -0x40000000)
+    if (slide > 0x2000000000ull)
         return GL_SLIDE_BAD;
     return slide;
 }

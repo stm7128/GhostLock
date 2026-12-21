@@ -304,7 +304,7 @@ static void exec_shell(void) {
 }
 
 int gl_shell_bind_listener(int port) {
-    int s = socket(AF_INET, SOCK_STREAM, 0);
+    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s < 0)
         return -1;
     int one = 1;
