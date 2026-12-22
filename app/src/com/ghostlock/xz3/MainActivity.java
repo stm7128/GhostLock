@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -46,19 +48,26 @@ public class MainActivity extends Activity {
     private volatile boolean running;
     private volatile String lastResult = "Ready: run one-shot to enable root + APatch";
     private boolean pendingApatchInstall;
+    private int pendingInstallSessionId = -1;
     private PowerManager.WakeLock wakeLock;
 
     private final BroadcastReceiver installReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            int sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
+            if (pendingInstallSessionId < 0 || sessionId != pendingInstallSessionId) {
+                appendLog("[app] ignoring unexpected install result session=" + sessionId);
+                return;
+            }
             int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             if (status == PackageInstaller.STATUS_SUCCESS) {
+                pendingInstallSessionId = -1;
                 appendLog("[app] APatch Manager installed");
                 Toast.makeText(MainActivity.this, "APatch Manager installed", Toast.LENGTH_SHORT).show();
             } else if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null) {
+                if (confirm != null && isSystemActivity(confirm)) {
                     appendLog("[app] APatch install confirmation required");
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     try {
@@ -68,16 +77,26 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this, "Cannot open install dialog", Toast.LENGTH_LONG).show();
                     }
                 } else {
-                    appendLog("[app] APatch install pending but confirmation intent is missing");
+                    pendingInstallSessionId = -1;
+                    appendLog("[app] APatch install pending but confirmation intent is invalid");
                     Toast.makeText(MainActivity.this, "Install dialog unavailable", Toast.LENGTH_LONG).show();
                 }
             } else {
+                pendingInstallSessionId = -1;
                 appendLog("[app] APatch install failed status=" + status + " msg=" + message);
                 Toast.makeText(MainActivity.this, "APatch install failed", Toast.LENGTH_LONG).show();
             }
             updateStatus();
         }
     };
+
+    private boolean isSystemActivity(Intent intent) {
+        ActivityInfo info = intent.resolveActivityInfo(getPackageManager(), 0);
+        if (info == null || info.applicationInfo == null) {
+            return false;
+        }
+        return (info.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -378,11 +397,13 @@ public class MainActivity extends Activity {
             }
             PendingIntent pending = PendingIntent.getBroadcast(
                     this, sessionId, result, piFlags);
+            pendingInstallSessionId = sessionId;
             session.commit(pending.getIntentSender());
             appendLog("[app] APatch install requested; confirm the system dialog");
             session.close();
             session = null;
         } catch (Exception e) {
+            pendingInstallSessionId = -1;
             if (session != null) {
                 try {
                     session.abandon();
