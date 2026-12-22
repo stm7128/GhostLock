@@ -27,6 +27,7 @@ import com.ghostlock.xz3.ui.UiState;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,6 +45,7 @@ public class MainActivity extends Activity {
     private String helperPath;
     private volatile boolean running;
     private volatile String lastResult = "Ready: run one-shot to enable root + APatch";
+    private boolean pendingApatchInstall;
     private PowerManager.WakeLock wakeLock;
 
     private final BroadcastReceiver installReceiver = new BroadcastReceiver() {
@@ -53,8 +55,25 @@ public class MainActivity extends Activity {
             String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 appendLog("[app] APatch Manager installed");
+                Toast.makeText(MainActivity.this, "APatch Manager installed", Toast.LENGTH_SHORT).show();
+            } else if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm != null) {
+                    appendLog("[app] APatch install confirmation required");
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try {
+                        startActivity(confirm);
+                    } catch (Exception e) {
+                        appendLog("[app] cannot open APatch install confirmation: " + e);
+                        Toast.makeText(MainActivity.this, "Cannot open install dialog", Toast.LENGTH_LONG).show();
+                    }
+                } else {
+                    appendLog("[app] APatch install pending but confirmation intent is missing");
+                    Toast.makeText(MainActivity.this, "Install dialog unavailable", Toast.LENGTH_LONG).show();
+                }
             } else {
                 appendLog("[app] APatch install failed status=" + status + " msg=" + message);
+                Toast.makeText(MainActivity.this, "APatch install failed", Toast.LENGTH_LONG).show();
             }
             updateStatus();
         }
@@ -89,6 +108,26 @@ public class MainActivity extends Activity {
         appendLog("[app] onNewIntent autorun=" + autorun + " running=" + running);
         if (autorun) {
             confirmAutorun();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (screen != null) {
+            updateStatus();
+        }
+        if (pendingApatchInstall) {
+            pendingApatchInstall = false;
+            if (!isApatchInstalled()) {
+                boolean allowed = Build.VERSION.SDK_INT < 26 ||
+                        getPackageManager().canRequestPackageInstalls();
+                if (allowed) {
+                    installApatch();
+                } else {
+                    appendLog("[app] APatch install permission is still not granted");
+                }
+            }
         }
     }
 
@@ -293,14 +332,27 @@ public class MainActivity extends Activity {
             return;
         }
         if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            appendLog("[app] allowing install of unknown apps; tap again after returning");
-            Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
+            pendingApatchInstall = true;
+            appendLog("[app] allowing install of unknown apps; grant it and return to retry automatically");
+            Toast.makeText(this, "Allow installs from this app, then return", Toast.LENGTH_LONG).show();
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } catch (Exception e) {
+                pendingApatchInstall = false;
+                appendLog("[app] cannot open unknown-sources settings: " + e);
+            }
             return;
         }
         PackageInstaller.Session session = null;
+        File staged = new File(getCacheDir(), "apatch-install.apk");
         try {
+            copyAsset("APatch.apk", staged);
+            long size = staged.length();
+            if (size <= 0) {
+                throw new IOException("staged APatch.apk is empty");
+            }
             PackageInstaller installer = getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -309,8 +361,8 @@ public class MainActivity extends Activity {
             long totalBytes = 0L;
             byte[] buf = new byte[65536];
             int n;
-            try (InputStream in = getAssets().open("APatch.apk");
-                 OutputStream out = session.openWrite("base.apk", 0, -1)) {
+            try (InputStream in = new FileInputStream(staged);
+                 OutputStream out = session.openWrite("base.apk", 0, size)) {
                 while ((n = in.read(buf)) > 0) {
                     out.write(buf, 0, n);
                     totalBytes += n;
@@ -327,6 +379,7 @@ public class MainActivity extends Activity {
             PendingIntent pending = PendingIntent.getBroadcast(
                     this, sessionId, result, piFlags);
             session.commit(pending.getIntentSender());
+            appendLog("[app] APatch install requested; confirm the system dialog");
             session.close();
             session = null;
         } catch (Exception e) {
@@ -338,6 +391,11 @@ public class MainActivity extends Activity {
             }
             appendLog("[app] APatch install error: " + e);
             Toast.makeText(this, "Install failed: " + e, Toast.LENGTH_LONG).show();
+        } finally {
+            if (staged.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                staged.delete();
+            }
         }
     }
 }
