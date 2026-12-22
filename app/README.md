@@ -5,6 +5,7 @@ Temporary-root + APatch loader app for the Sony Xperia XZ3 (SoftBank 801SO / `ak
 - Package: `com.ghostlock.xz3`
 - Target: `801SO` / build `52.1.D.0.382` / kernel `4.9.186-perf+` / aarch64
 - Temporary root only (bootloader stays locked; boot image / system partition are not modified)
+- On APatch success, SELinux is restored to Enforcing before exit (root-only GhostLock daemon path stays Permissive)
 - Root, APatch, and KernelPatch disappear on reboot
 
 [English](README.md) | [Japanese](README.ja.md)
@@ -214,14 +215,16 @@ The app process runs as Seccomp=2 / untrusted_app, unlike an adb shell.
    UAF writes using independent fake lock/waiter pairs
 4. Replace `ashmem_misc.fops` with fake fops and establish kernel R/W
 5. KASLR leak (isolated child process + pgd hijack) → `execv` self with `--slide`
-6. Gain root (uid=0, all capabilities, SELinux permissive)
+6. Gain root (uid=0, all capabilities; SELinux is temporarily permissive during setup)
 7. Clear `seccomp` (`task_struct + 0x8d8`) and `TIF_SECCOMP` for the current task
 8. `finit_module` `kernelpatch.ko`
 9. Deploy `/data/adb/apd`, deploy `/data/adb/ap/bin/busybox` and create applet symlinks
-10. Run `apd sepolicy --magisk --live` and start `apd uid-listener`
-11. Root kbase child / live child B / apd, move them to the root cgroup, set `oom_score_adj=-1000`
-12. Restore `ashmem_misc.fops` to the real `ashmem_fops` and exit (no GhostLock root daemon)
-13. On APatch failure, still restore fops and exit `7`; only fall back to keeping a daemon if restore fails
+10. Run `apd sepolicy --magisk --live`
+11. Start `apd uid-listener` in the `u:r:magisk:s0` context and wait for its exec to complete
+12. Root kbase child / live child B / apd, move them to the root cgroup, set `oom_score_adj=-1000`
+13. Restore `ashmem_misc.fops` to the real `ashmem_fops`
+14. Restore `selinux_enforcing=1` (Enforcing) before exit (no GhostLock root daemon)
+15. On APatch failure, still restore fops and Enforcing and exit `7`; only fall back to keeping a permissive daemon if fops restore fails
 
 ## Stability and reliability
 
@@ -236,6 +239,8 @@ The app process runs as Seccomp=2 / untrusted_app, unlike an adb shell.
 - Re-runs skip `kernelpatch` load if already loaded and reuse an existing `apd uid-listener`
 - KernelPatch `kp_commit_su()` clears both `TIF_SECCOMP` and `seccomp.mode`
   (fixes APatch Manager's libsu RootServerMain dying with SIGSYS)
+- After APatch setup, `apd uid-listener` runs in `u:r:magisk:s0` and SELinux is restored to Enforcing
+  (verified with `kp -c id`, APatch Manager root process, module list, and a second one-shot under Enforcing)
 - `assets/busybox` is deployed automatically for APatch module installation
 
 ## Continuous stability test

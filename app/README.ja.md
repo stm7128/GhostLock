@@ -217,14 +217,16 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity --ez autorun true
    `selinux_enforcing` の4バイトをUAF書き込みで0にする
 4. `ashmem_misc.fops` を偽fopsへ差し替え、カーネルR/Wを確立
 5. KASLRリーク（隔離子プロセス＋pgd hijack）→ `--slide` 付きでヘルパーを `execv`
-6. root取得（uid=0、全capability、SELinux permissive）
+6. root取得（uid=0、全capability。セットアップ中はSELinuxを一時的にPermissiveにする）
 7. 現在タスクの `seccomp`（`task_struct + 0x8d8`）と `TIF_SECCOMP` をクリア
 8. `kernelpatch.ko` を `finit_module`
 9. `/data/adb/apd` 配置、`/data/adb/ap/bin/busybox` 配置とapplet symlink作成
-10. `apd sepolicy --magisk --live`、`apd uid-listener` 起動
-11. kbase child / live child B / apd をroot化・root cgroupへ移動・`oom_score_adj=-1000`
-12. `ashmem_misc.fops` を実FSの `ashmem_fops` に復元して終了（GhostLock rootデーモンは残さない）
-13. APatch失敗時もfopsを復元して `exit=7`。fops復元に失敗した場合のみ従来のデーモン保持へフォールバック
+10. `apd sepolicy --magisk --live` を実行
+11. `apd uid-listener` を `u:r:magisk:s0` contextで起動し、exec完了まで待機
+12. kbase child / live child B / apd をroot化・root cgroupへ移動・`oom_score_adj=-1000`
+13. `ashmem_misc.fops` を実FSの `ashmem_fops` に復元
+14. 終了前に `selinux_enforcing=1`（Enforcing）へ戻す（GhostLock rootデーモンは残さない）
+15. APatch失敗時もfopsとEnforcingを復元して `exit=7`。fops復元に失敗した場合のみPermissiveのデーモン保持へフォールバック
 
 ## 安定性・信頼性対策
 

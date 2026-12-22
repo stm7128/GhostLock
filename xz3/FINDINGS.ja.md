@@ -220,7 +220,7 @@
 | `/sys/kernel/config` | 未マウント（空、mkdir不可） |
 | `perf_event_paranoid` | **3**（perf不可） |
 | `kptr_restrict`/`dmesg`/`iomem`/`kallsyms`/device-tree | 権限拒否 |
-| SELinux | Enforcing（root取得時にpermissiveへ変更） |
+| SELinux | 起動時Enforcing（セットアップ中は一時的にPermissive、APatchセットアップ後にEnforcingへ復帰） |
 | CTR_EL0 | `0x84448004`（DminLine=4 → 64Bキャッシュライン） |
 | pagemap PFN | 0（非公開） |
 
@@ -574,6 +574,23 @@ adb shell "timeout -s KILL 115 /data/local/tmp/ghostlock64c --slide <スライ�
   - `root_listener` / shell listenerに `SOCK_CLOEXEC`、apd起動前のfdクローズを追加
     （apdが抽象Unixソケットを継承して2回目が `EADDRINUSE` になる問題を解消）
   - `onNewIntent` で既存Activityへのautorun Intentに対応
+
+### SELinux Enforcing復帰（2026-12-22）
+- `apd sepolicy --magisk --live` 後に `apd uid-listener` を `u:r:magisk:s0` で起動
+  （`/proc/self/attr/current` へ書き込み）。sync pipeでcontext遷移と `execv` 完了を待ってから
+  親がEnforcingへ戻す
+- `ashmem_misc.fops` 復元後、カーネルR/Wで `selinux_enforcing` に1を書き込み読み戻し。
+  失敗時はPermissiveのまま警告ログ
+- クリーンなEnforcing起動から実機検証：
+  - ワンショット `exit=0`、ログに `apatch: uid-listener context u:r:magisk:s0` /
+    `selinux enforcing restored`
+  - `getenforce` → `Enforcing`
+  - `/system/bin/kp -c "id; cat /proc/self/attr/current"` → `uid=0(root)` / `u:r:magisk:s0`
+  - `apd` context → `u:r:magisk:s0`、APatchモジュール一覧取得可
+  - APatch ManagerのrootプロセスがEnforcing下で正常終了（`System.exit status: 0`）
+  - Enforcing下で2回目ワンショットを実行し、UAFで一時Permissive化→既存listener再利用→
+    Enforcing復帰まで成功（`exit=0`）
+- `--apatch` を使わないGhostLock rootデーモン経路は従来どおりPermissiveのまま
 
 ### 実機検証（ステージ2完了）
 - APatch Manager: `KernelPatch 0.13.9` を認識、rootプロセス正常終了を確認

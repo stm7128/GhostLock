@@ -221,7 +221,7 @@ Symbol list: `artifacts/kernel/kallsyms.json` (148,586 entries)
 | `/sys/kernel/config` | Not mounted (empty, mkdir fails) |
 | `perf_event_paranoid` | **3** (perf unavailable) |
 | `kptr_restrict`/`dmesg`/`iomem`/`kallsyms`/device-tree | Permission denied |
-| SELinux | Enforcing (changed to permissive after root) |
+| SELinux | Enforcing at boot; temporarily permissive during setup, restored to Enforcing after APatch setup |
 | CTR_EL0 | `0x84448004` (DminLine=4 → 64 B cache line) |
 | pagemap PFN | 0 (hidden) |
 
@@ -576,6 +576,23 @@ Only internal `GHOSTLOCK_KBASE_CHILD` and app-provided
   - Added `SOCK_CLOEXEC` to `root_listener` / shell listeners and closed fds before apd exec
     (fixed second-run `EADDRINUSE` caused by apd inheriting an abstract Unix socket)
   - Added `onNewIntent` support for autorun intents delivered to an existing activity
+
+### SELinux Enforcing restoration (2026-12-22)
+- `apd uid-listener` is started in `u:r:magisk:s0` (context written to `/proc/self/attr/current`)
+  after `apd sepolicy --magisk --live`; a sync pipe waits for the listener context transition and
+  `execv` completion before the parent restores Enforcing
+- After `ashmem_misc.fops` is restored, `selinux_enforcing` is written back to `1` via kernel R/W
+  and read back; failure leaves Permissive and logs a warning
+- Verified on a clean Enforcing boot:
+  - one-shot `exit=0`; logs: `apatch: uid-listener context u:r:magisk:s0`,
+    `selinux enforcing restored`
+  - `getenforce` -> `Enforcing`
+  - `/system/bin/kp -c "id; cat /proc/self/attr/current"` -> `uid=0(root)`, `u:r:magisk:s0`
+  - `apd` context -> `u:r:magisk:s0`; APatch module list works
+  - APatch Manager root process exits normally (`System.exit status: 0`) under Enforcing
+  - A second one-shot under Enforcing clears permissive via UAF, reuses existing listener,
+    and restores Enforcing again (`exit=0`)
+- The GhostLock root-only path (without `--apatch`) still keeps SELinux Permissive for its daemon.
 
 ### On-device verification (stage 2 complete)
 - APatch Manager: recognizes `KernelPatch 0.13.9`; root process exits normally

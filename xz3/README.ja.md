@@ -87,8 +87,9 @@ adb shell /system/bin/kp -c "id; cat /proc/self/attr/current"
 # uid=0(root) ... context=u:r:magisk:s0
 ```
 
-`--apatch` 成功時はGhostLock rootデーモンを残さず、`ashmem_misc.fops` を実FSへ復元して終了します。
-APatch失敗時もfopsを復元して `exit=7` になります（復元失敗時のみデーモン保持へフォールバック）。
+`--apatch` 成功時はGhostLock rootデーモンを残さず、`apd uid-listener` を `u:r:magisk:s0` で起動し、
+`ashmem_misc.fops` を実FSへ復元したうえでSELinuxをEnforcingへ戻して終了します。
+APatch失敗時もfopsとEnforcingを復元して `exit=7` になります（fops復元失敗時のみPermissiveのデーモン保持へフォールバック）。
 
 ## ビルド
 

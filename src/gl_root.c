@@ -1438,6 +1438,37 @@ static int set_selinux_permissive(int fd) {
     return after == 0;
 }
 
+static int restore_selinux_enforcing(int fd) {
+    if (!kernel_ptr(SELINUX_ENFORCING)) {
+        bad("profile has no selinux_enforcing address; cannot restore enforcing");
+        return 0;
+    }
+    uint32_t before = 0xffffffffu;
+    if (!kernel_read_u32(fd, SELINUX_ENFORCING, &before) || before > 1u) {
+        bad("selinux_enforcing 0x%llx reads 0x%08x, not a flag", GL_A(SELINUX_ENFORCING), before);
+        return 0;
+    }
+    if (before == 1) {
+        good("selinux already enforcing");
+        return 1;
+    }
+    uint32_t enforcing = 1;
+    info("restore selinux_enforcing=1 at 0x%llx", GL_A(SELINUX_ENFORCING));
+    if (kernel_write_data(fd, SELINUX_ENFORCING, &enforcing, sizeof(enforcing),
+                          SELINUX_WINDOW) != (ssize_t)sizeof(enforcing)) {
+        bad("cannot restore selinux_enforcing, staying permissive");
+        return 0;
+    }
+    uint32_t after = 0xffffffffu;
+    kernel_read_u32(fd, SELINUX_ENFORCING, &after);
+    if (after == 1) {
+        good("selinux enforcing restored");
+        return 1;
+    }
+    bad("selinux_enforcing readback 0x%08x, staying permissive", after);
+    return 0;
+}
+
 static int patch_task_credentials(int fd, gl_word task, uint32_t uid, uint32_t gid) {
     gl_word real_cred = 0, cred = 0;
     if (!kernel_read_word(fd, task + TASK_REAL_CRED_OFF, &real_cred) ||
@@ -1683,20 +1714,43 @@ static const struct ota_cmd OTA_FIRETV[] = {
     {"disable", "com.amazon.client.metrics"},
 };
 
-static void set_shell_context(void) {
-    static const char ctx[] = "u:r:shell:s0";
+static int set_self_context(const char *ctx) {
     int fd = open("/proc/self/attr/current", O_WRONLY | O_CLOEXEC);
     if (fd < 0)
-        return;
-    if (write(fd, ctx, sizeof(ctx) - 1) < 0) {
-        char line[64];
+        return 0;
+    ssize_t n = write(fd, ctx, strlen(ctx));
+    if (n < 0) {
+        char line[128];
         int len = snprintf(line, sizeof(line), "%s\n", ctx);
         if (len > 0) {
             lseek(fd, 0, SEEK_SET);
-            (void)!write(fd, line, (size_t)len);
+            n = write(fd, line, (size_t)len);
         }
     }
     close(fd);
+    return n > 0;
+}
+
+static void read_self_context(char *buf, size_t size) {
+    if (!buf || !size)
+        return;
+    buf[0] = 0;
+    int fd = open("/proc/self/attr/current", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    ssize_t n = read(fd, buf, size - 1);
+    close(fd);
+    if (n > 0) {
+        buf[n] = 0;
+        while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == '\0'))
+            buf[--n] = 0;
+    } else {
+        buf[0] = 0;
+    }
+}
+
+static void set_shell_context(void) {
+    (void)set_self_context("u:r:shell:s0");
 }
 
 static int run_as_root(const char *const *argv) {
@@ -2256,12 +2310,26 @@ static int setup_apatch(void) {
         return 1;
     }
 
+    int syncfd[2];
+    if (pipe(syncfd)) {
+        bad("apatch: cannot create uid-listener sync pipe, errno %d", errno);
+        return 0;
+    }
+    if (fcntl(syncfd[1], F_SETFD, FD_CLOEXEC) < 0) {
+        bad("apatch: cannot set sync pipe CLOEXEC, errno %d", errno);
+        close(syncfd[0]);
+        close(syncfd[1]);
+        return 0;
+    }
     pid_t listener = fork();
     if (listener < 0) {
         bad("apatch: cannot fork uid-listener, errno %d", errno);
+        close(syncfd[0]);
+        close(syncfd[1]);
         return 0;
     }
     if (listener == 0) {
+        close(syncfd[0]);
         setsid();
         set_oom_score_adj_pid(getpid(), -1000);
         move_pid_to_root_cgroups(getpid());
@@ -2273,6 +2341,17 @@ static int setup_apatch(void) {
             close(lm_listener);
         if (g_krw_fd >= 0)
             close(g_krw_fd);
+        if (!set_self_context("u:r:magisk:s0")) {
+            bad("apatch: cannot set uid-listener context to u:r:magisk:s0, errno %d", errno);
+            char err = 'E';
+            (void)!write(syncfd[1], &err, 1);
+            _exit(1);
+        }
+        char ctx[128];
+        read_self_context(ctx, sizeof(ctx));
+        good("apatch: uid-listener context %s", ctx[0] ? ctx : "(unknown)");
+        char ready = 'R';
+        (void)!write(syncfd[1], &ready, 1);
         int dn = open("/dev/null", O_RDWR);
         if (dn >= 0) {
             dup2(dn, 0);
@@ -2283,7 +2362,28 @@ static int setup_apatch(void) {
         }
         char *argv[] = {"/data/adb/apd", "uid-listener", NULL};
         execv("/data/adb/apd", argv);
+        char err = 'E';
+        (void)!write(syncfd[1], &err, 1);
         _exit(127);
+    }
+    close(syncfd[1]);
+    char state = 0;
+    ssize_t n;
+    do {
+        n = read(syncfd[0], &state, 1);
+    } while (n < 0 && errno == EINTR);
+    if (n != 1 || state != 'R') {
+        close(syncfd[0]);
+        bad("apatch: uid-listener context/setup failed before exec");
+        return 0;
+    }
+    do {
+        n = read(syncfd[0], &state, 1);
+    } while (n < 0 && errno == EINTR);
+    close(syncfd[0]);
+    if (n != 0) {
+        bad("apatch: uid-listener exec failed");
+        return 0;
     }
     info("apatch: uid-listener started pid %d", listener);
     good("apatch: /system/bin/kp ready");
@@ -2932,8 +3032,10 @@ int main(int argc, char **argv) {
 
     if (apatch) {
         int restored = restore_ashmem_misc_fops(afd);
-        if (restored)
+        if (restored) {
+            restore_selinux_enforcing(afd);
             return apatch_ok ? 0 : 7;
+        }
         bad("ashmem fops restore failed; holding the reclaim with GhostLock daemon");
     }
 

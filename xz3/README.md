@@ -88,9 +88,10 @@ adb shell /system/bin/kp -c "id; cat /proc/self/attr/current"
 # uid=0(root) ... context=u:r:magisk:s0
 ```
 
-On APatch success, the GhostLock root daemon is not kept and `ashmem_misc.fops` is restored
-to the real filesystem fops before exit. On APatch failure, fops are also restored and the
-helper exits `7` (falls back to keeping a daemon only if restore fails).
+On APatch success, the GhostLock root daemon is not kept, `apd uid-listener` is started in
+`u:r:magisk:s0`, `ashmem_misc.fops` is restored to the real filesystem fops, and SELinux is
+restored to Enforcing before exit. On APatch failure, fops and Enforcing are also restored and
+the helper exits `7` (falls back to keeping a permissive daemon only if fops restore fails).
 
 ## Build
 

@@ -36,6 +36,7 @@ This tree also contains a port to the Sony Xperia XZ3 SoftBank 801SO
 - KernelPatch 4.9 LKM + APatch Manager / `apd` integration
 - Android app wrapper (`com.ghostlock.xz3`) with MD2 Dark UI
 - automatic retry, re-run idempotency, OOM/cgroup protection, and a 5× reboot stability test
+- APatch setup starts `apd uid-listener` in `u:r:magisk:s0` and restores SELinux to Enforcing
 
 **Status:** temporary root, APatch/KernelPatch load, `/system/bin/kp -c id`
 (`uid=0(root) context=u:r:magisk:s0`), and 5/5 continuous reboot tests

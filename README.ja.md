@@ -35,6 +35,7 @@ https://xdaforums.com/t/temp-root-fire-os-7-4-9-amazon-fire-televisions.4812406/
 - KernelPatch 4.9 LKM + APatch Manager / `apd` 統合
 - Androidアプリラッパー（`com.ghostlock.xz3`、MD2 Dark UI）
 - 自動リトライ、再実行の冪等性、OOM/cgroup保護、5回連続再起動テスト
+- APatchセットアップ後は `apd uid-listener` を `u:r:magisk:s0` で起動し、SELinuxをEnforcingへ復帰
 
 **状態:** 801SO実機で一時root、APatch/KernelPatchロード、
 `/system/bin/kp -c id`（`uid=0(root) context=u:r:magisk:s0`）、
