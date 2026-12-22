@@ -594,6 +594,21 @@ Only internal `GHOSTLOCK_KBASE_CHILD` and app-provided
     and restores Enforcing again (`exit=0`)
 - The GhostLock root-only path (without `--apatch`) still keeps SELinux Permissive for its daemon.
 
+### Soft reboot stability: setsid isolation for fake-PGD children (2026-12-22)
+- Symptom: APatch Manager "Soft reboot" (`/data/adb/apd soft-reboot`, which runs framework `stop`/`start`)
+  crashed in `kswapd0` at `page_lock_anon_vma_read` / `down_read_trylock` with a corrupted
+  `anon_vma->root` pointer, then panicked and rebooted.
+- Cause: the one-shot kbase child and its pinned live child B were forked from the app helper and
+  inherited the app's session/process group. Framework teardown killed them; B still had its fake
+  PGD (`mm->pgd = page_base`), so `exit_mmap()` freed the fake PGD slab page and corrupted memory
+  later reclaimed by anon_vma/rmap paths.
+- Fix: call `setsid()` in the one-shot kbase child (before `run_kbase_stage()`) and in child B
+  before it blocks in `write()`, detaching both from the app's session/process group.
+- Verified on device: after one-shot, `/proc/<kbase>/stat` and `/proc/<B>/stat` show their own
+  session/pgrp; two consecutive `/data/adb/apd soft-reboot` runs kept uptime continuous,
+  `getenforce` stayed Enforcing, `kp -c id` stayed `uid=0`/`u:r:magisk:s0`, and kbase child, B,
+  and `apd` remained alive with no kswapd panic.
+
 ### On-device verification (stage 2 complete)
 - APatch Manager: recognizes `KernelPatch 0.13.9`; root process exits normally
   - KernelPatch LKM `kp_commit_su()` now clears both `TIF_SECCOMP` and `seccomp.mode`

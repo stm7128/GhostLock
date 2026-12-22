@@ -241,6 +241,8 @@ The app process runs as Seccomp=2 / untrusted_app, unlike an adb shell.
   (fixes APatch Manager's libsu RootServerMain dying with SIGSYS)
 - After APatch setup, `apd uid-listener` runs in `u:r:magisk:s0` and SELinux is restored to Enforcing
   (verified with `kp -c id`, APatch Manager root process, module list, and a second one-shot under Enforcing)
+- The one-shot kbase child and the pinned child B call `setsid()` to leave the app's session/process group;
+  this prevents APatch soft reboot (`stop`/`start`) from killing the fake-PGD child and corrupting the mm slab
 - `assets/busybox` is deployed automatically for APatch module installation
 
 ## Continuous stability test

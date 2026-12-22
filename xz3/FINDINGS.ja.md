@@ -592,6 +592,20 @@ adb shell "timeout -s KILL 115 /data/local/tmp/ghostlock64c --slide <スライ�
     Enforcing復帰まで成功（`exit=0`）
 - `--apatch` を使わないGhostLock rootデーモン経路は従来どおりPermissiveのまま
 
+### ソフトリブート安定化：偽PGD子プロセスのsetsid分離（2026-12-22）
+- 症状：APatch Managerの「Soft reboot」（`/data/adb/apd soft-reboot`、frameworkの `stop`/`start`）で
+  `kswapd0` が `page_lock_anon_vma_read` / `down_read_trylock` で破損した `anon_vma->root` を踏み、
+  カーネルパニック→再起動した。
+- 原因：one-shotのkbase子プロセスと固定子プロセスBがアプリのヘルパーからforkされ、アプリの
+  セッション/プロセスグループを継承していた。framework停止時に両者がkillされ、偽PGD
+  （`mm->pgd = page_base`）のままのBが `exit_mmap()` で偽PGDのスラブページを解放し、
+  後でanon_vma/rmap経路に再利用されて破壊した。
+- 修正：one-shotのkbase子プロセス（`run_kbase_stage()` 前）と子プロセスB（`write()` でブロックする前）で
+  `setsid()` を呼び、アプリのセッション/プロセスグループから分離。
+- 実機検証：one-shot後、`/proc/<kbase>/stat` と `/proc/<B>/stat` が独自のsession/pgrpを持つことを確認。
+  2回連続の `/data/adb/apd soft-reboot` でuptimeが継続し、`getenforce` はEnforcing、
+  `kp -c id` は `uid=0`/`u:r:magisk:s0`、kbase子プロセス/B/apdが生存し、kswapdパニックなし。
+
 ### 実機検証（ステージ2完了）
 - APatch Manager: `KernelPatch 0.13.9` を認識、rootプロセス正常終了を確認
   - KernelPatch LKMの `kp_commit_su()` が `TIF_SECCOMP` と `seccomp.mode` の両方を解除するよう修正

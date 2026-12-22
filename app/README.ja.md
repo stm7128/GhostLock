@@ -242,6 +242,10 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity --ez autorun true
 - KernelPatch `kp_commit_su()` で `TIF_SECCOMP` と `seccomp.mode` を解除
   （APatch Managerのlibsu RootServerMainがSIGSYSする問題を解消）
 - `assets/busybox` を自動配置（APatchモジュールインストール対応）
+- APatchセットアップ後は `apd uid-listener` を `u:r:magisk:s0` で起動し、SELinuxをEnforcingへ戻す
+  （Enforcing下で `kp -c id`、APatch Manager、モジュール一覧、2回目ワンショットを確認済み）
+- one-shotのkbase子プロセスと固定子プロセスBは `setsid()` でアプリのセッション/プロセスグループから分離する。
+  APatchソフトリブート（`stop`/`start`）で偽PGDの子プロセスが終了しmmスラブを破壊するのを防ぐ
 
 ## 連続安定性テスト
 

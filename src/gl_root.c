@@ -2572,6 +2572,11 @@ static int run_kbase_stage(void) {
     g_ks_keepalive = 1;
     pid_t b = fork();
     if (b == 0) {
+        /* Detach from the helper/app session and process group. The child
+         * blocks forever in write() with the fake PGD; if a framework stop or
+         * app teardown kills its process group, exit_mmap() would free the
+         * fake PGD page and corrupt the mm slab. */
+        setsid();
         /* Do not keep the adb shell pty open after this child blocks forever
          * inside write() with the fake PGD. */
         int dn = open("/dev/null", O_RDWR);
@@ -2815,6 +2820,10 @@ int main(int argc, char **argv) {
                 }
                 if (child == 0) {
                     close(pfd[0]);
+                    /* Keep the kbase stage (and its pinned live child) out of
+                     * the app's session/process group so soft reboot's
+                     * framework teardown does not kill it with a fake PGD. */
+                    setsid();
                     int ok = run_kbase_stage();
                     if (ok) {
                         uint64_t msg[2] = {g_pgd_slide, (uint64_t)(uint32_t)g_live_child_pid};
