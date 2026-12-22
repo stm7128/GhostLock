@@ -110,6 +110,7 @@ adb shell /system/bin/kp -c "id; cat /proc/self/attr/current"
 - [`xz3/tools/README.md`](xz3/tools/README.md) — analysis tools
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — third-party binaries and provenance (`app/assets/` is generated/gitignored)
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`SECURITY.md`](SECURITY.md) — contribution and security policy
+- [`xz3-opt`](https://github.com/stm7128/xz3-opt) — optional companion APatch module with offline WebUI (zram, charging limit, FHD+ toggle, CPU max clock profiles, reversible debloat)
 
 ### Repository layout (XZ3-related)
 

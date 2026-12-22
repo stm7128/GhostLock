@@ -109,6 +109,7 @@ adb shell /system/bin/kp -c "id; cat /proc/self/attr/current"
 - [`xz3/tools/README.ja.md`](xz3/tools/README.ja.md) — 解析ツール
 - [`THIRD_PARTY_NOTICES.ja.md`](THIRD_PARTY_NOTICES.ja.md) — 第三者バイナリと来歴（`app/assets/` は生成物・gitignore対象）
 - [`CONTRIBUTING.ja.md`](CONTRIBUTING.ja.md) / [`SECURITY.ja.md`](SECURITY.ja.md) — コントリビューション・セキュリティ方針
+- [`xz3-opt`](https://github.com/stm7128/xz3-opt) — オプションの APatch モジュール（オフライン WebUI 付き：zram・充電制限・FHD+ 切替・CPU 上限クロック・可逆 debloat）
 
 ### リポジトリ構成（XZ3関連）
 
