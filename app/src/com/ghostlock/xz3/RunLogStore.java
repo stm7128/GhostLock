@@ -31,6 +31,8 @@ final class RunLogStore {
 
     private final Context context;
     private final File logFile;
+    private final SimpleDateFormat timeFormat =
+            new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
 
     RunLogStore(Context context) {
         this.context = context.getApplicationContext();
@@ -48,6 +50,8 @@ final class RunLogStore {
             }
             try (Writer writer = new OutputStreamWriter(
                     new FileOutputStream(logFile, true), StandardCharsets.UTF_8)) {
+                writer.write(timeFormat.format(new Date()));
+                writer.write(' ');
                 writer.write(line);
                 writer.write('\n');
             }

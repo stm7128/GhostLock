@@ -192,7 +192,10 @@ App controls:
 - **Clear Log**: clear the on-screen log (the persistent run log is kept until the next run/export)
 
 Run log:
-- Every `[app]` and helper line is appended to `filesDir/last-run.log` (bounded; the tail is kept).
+- Every `[app]` and helper line is appended to `filesDir/last-run.log` (bounded; the tail is kept) with a
+  `HH:mm:ss.SSS` timestamp prefix.
+- Helper stage lines include elapsed time (`stage root.krw (+45.123s)`), stamp cycles report hit/miss time and probe count,
+  and the app logs the total one-shot elapsed time (`one-shot result exit=0 elapsed=...ms`).
 - **Export** writes a timestamped copy to
   `/sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`.
   Pull it with `adb pull /sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`.

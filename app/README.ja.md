@@ -191,7 +191,9 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 - **Clear Log**: 画面ログをクリア（永続ログは次回実行／Exportまで保持）
 
 実行ログ:
-- アプリ／ヘルパーの各ログ行を `filesDir/last-run.log` に追記（上限付きで末尾を保持）。
+- アプリ／ヘルパーの各ログ行を `filesDir/last-run.log` に `HH:mm:ss.SSS` の時刻付きで追記（上限付きで末尾を保持）。
+- ヘルパーのステージ行は経過時間付き（`stage root.krw (+45.123s)`）、stamp cycleはhit/missの所要時間とprobe数を記録し、
+  アプリはワンショット全体の経過時間も出力（`one-shot result exit=0 elapsed=...ms`）。
 - **Export** でタイムスタンプ付きのコピーを
   `/sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log` に書き出します。
   `adb pull /sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log` で取得できます。

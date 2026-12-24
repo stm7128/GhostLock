@@ -334,6 +334,7 @@ public class MainActivity extends Activity {
         appendLog("[app] starting one-shot");
         helper.setExecutable(true, true);
         acquireWakeLock();
+        final long runStartedAt = System.currentTimeMillis();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -375,7 +376,8 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     appendLog("[app] one-shot error: " + e);
                 }
-                appendLog("[app] one-shot result exit=" + exit);
+                appendLog("[app] one-shot result exit=" + exit
+                        + " elapsed=" + (System.currentTimeMillis() - runStartedAt) + "ms");
                 if (exit == 0) {
                     appendLog("[verify] one-shot complete; open APatch Manager to manage root and modules");
                 }
