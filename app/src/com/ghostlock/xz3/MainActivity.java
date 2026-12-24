@@ -269,14 +269,51 @@ public class MainActivity extends Activity {
         pb.environment().put("GHOSTLOCK_KPATCH", kp.getAbsolutePath());
         pb.environment().put("GHOSTLOCK_APD", apd.getAbsolutePath());
         pb.environment().put("GHOSTLOCK_BUSYBOX", busybox.getAbsolutePath());
-        Process p = pb.start();
-        BufferedReader reader = new BufferedReader(
-                new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-        String line;
-        while ((line = reader.readLine()) != null) {
-            appendLog(line);
+        final Process p = pb.start();
+        final long[] lastOutput = {System.currentTimeMillis()};
+        final boolean[] warned = {false};
+        final boolean[] finished = {false};
+        Thread watchdog = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                while (!finished[0]) {
+                    try {
+                        Thread.sleep(5000L);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    if (finished[0] || !p.isAlive()) {
+                        return;
+                    }
+                    if (!warned[0] && System.currentTimeMillis() - lastOutput[0] >= 180000L) {
+                        warned[0] = true;
+                        appendLog("[app] helper idle for 180s; if it is holding the reclaim, reboot normally (do not force-stop)");
+                        lastResult = "Helper idle: reboot normally if stuck";
+                        ui.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                updateStatus();
+                            }
+                        });
+                    }
+                }
+            }
+        });
+        watchdog.setDaemon(true);
+        watchdog.start();
+        try {
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                lastOutput[0] = System.currentTimeMillis();
+                appendLog(line);
+            }
+            return p.waitFor();
+        } finally {
+            finished[0] = true;
+            watchdog.interrupt();
         }
-        return p.waitFor();
     }
 
     private void startOneShot() {
@@ -325,6 +362,11 @@ public class MainActivity extends Activity {
                         appendLog("[app] attempt " + attempt + " exit=" + exit);
                         if (exit == 0)
                             break;
+                        if (exit == 8) {
+                            lastResult = "Reboot required (post-PGD failure)";
+                            appendLog("[app] post-PGD failure: leave helper/B alive and reboot normally; do not force-stop");
+                            break;
+                        }
                         if (exit != 2 || attempt == maxAttempts)
                             break;
                         appendLog("[app] kbase stage failed; retrying one-shot");

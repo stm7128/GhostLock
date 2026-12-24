@@ -256,6 +256,9 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity --ez autorun true
   （Enforcing下で `kp -c id`、APatch Manager、モジュール一覧、2回目ワンショットを確認済み）
 - `init_cred`（プロファイル `address.init_cred`）のusageを `0x40000000` に固定してから、kbase子プロセス/Bの
   `real_cred`/`cred` を差し替える（失敗時は従来のin-place credential patchへフォールバック）
+- ステージログ（`kbase.*` / `root.*`）で失敗箇所を特定可能。PGD上書き後の失敗は子プロセスBをkillせず `exit=8` を返し、
+  通常再起動が必要（force-stop禁止）。reclaim保持の致命的失敗も `normal reboot required` を明示。
+  アプリはヘルパー出力が180秒止まった場合に警告を表示する。
 - one-shotのkbase子プロセスと固定子プロセスBは `setsid()` でアプリのセッション/プロセスグループから分離する。
   APatchソフトリブート（`stop`/`start`）で偽PGDの子プロセスが終了しmmスラブを破壊するのを防ぐ
 

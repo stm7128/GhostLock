@@ -618,6 +618,19 @@ adb shell "timeout -s KILL 115 /data/local/tmp/ghostlock64c --slide <スライ�
   - `/data/adb/apd module list` 取得可、kbase子プロセス/B/apdが生存
   - `/data/adb/apd soft-reboot` 後もuptime継続・Enforcing・`kp`・各プロセス生存
 
+### ステージラベルと安全な失敗方針（Sesame着想、2026-12-24）
+- ステージログ：`kbase.prepare` / `kbase.mm_leak` / `kbase.pgd_hijack` / `kbase.leak`、
+  `root.reclaim` / `root.krw` / `root.cred` / `root.apatch` / `root.restore`。
+- `run_kbase_stage()` は成功=1、PGD前失敗=0、PGD後失敗=2 を返す。
+  - PGD前失敗はBのkill/reap可。
+  - PGD後失敗はBを絶対にkillせず、one-shot子が `GL_SLIDE_BAD` を送って自分とBを生かしたまま待機し、
+    親はリトライせず `exit=8` を返す。アプリは「Reboot required」とforce-stop禁止を表示。
+- reclaim保持の致命的失敗は `hold_reclaim()` を使い、
+  `holding the reclaim in this helper; normal reboot required (do not force-stop)` を明示。
+- アプリのウォッチドッグ：ヘルパー出力が180秒止まったら、killせず復旧警告をログ表示。
+- 実機検証：ワンショット `exit=0`、ステージログ、`init_cred` 差し替え、Enforcing、`kp -c id` を確認。
+  `/data/adb/apd soft-reboot` 後もuptime継続・Enforcing・`kp`・各プロセス生存。
+
 ### 実機検証（ステージ2完了）
 - APatch Manager: `KernelPatch 0.13.9` を認識、rootプロセス正常終了を確認
   - KernelPatch LKMの `kp_commit_su()` が `TIF_SECCOMP` と `seccomp.mode` の両方を解除するよう修正

@@ -253,6 +253,9 @@ The app process runs as Seccomp=2 / untrusted_app, unlike an adb shell.
   (verified with `kp -c id`, APatch Manager root process, module list, and a second one-shot under Enforcing)
 - `init_cred` (profile `address.init_cred`) has its usage pinned to `0x40000000` before the kbase child and B swap
   `real_cred`/`cred` to it; the previous in-place credential patch remains as fallback
+- Stage logs (`kbase.*`, `root.*`) make failures attributable; after the PGD overwrite, a failure returns `exit=8`
+  without killing child B and requires a normal reboot (do not force-stop); fatal reclaim holds also log
+  `normal reboot required` explicitly. The app warns if helper output is idle for 180 seconds.
 - The one-shot kbase child and the pinned child B call `setsid()` to leave the app's session/process group;
   this prevents APatch soft reboot (`stop`/`start`) from killing the fake-PGD child and corrupting the mm slab
 - `assets/busybox` is deployed automatically for APatch module installation

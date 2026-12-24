@@ -621,6 +621,19 @@ Only internal `GHOSTLOCK_KBASE_CHILD` and app-provided
   - `/data/adb/apd module list` works; kbase child, B, and apd survive
   - `/data/adb/apd soft-reboot` keeps uptime continuous, Enforcing, `kp`, and all processes alive
 
+### Stage labels and safe failure policy (Sesame-inspired, 2026-12-24)
+- Stage logs: `kbase.prepare` / `kbase.mm_leak` / `kbase.pgd_hijack` / `kbase.leak`,
+  `root.reclaim` / `root.krw` / `root.cred` / `root.apatch` / `root.restore`.
+- `run_kbase_stage()` returns `1` success, `0` pre-PGD failure, `2` post-PGD failure.
+  - Pre-PGD failures may kill/reap B.
+  - Post-PGD failures never kill B: the one-shot child sends `GL_SLIDE_BAD`, holds itself and B alive,
+    and the parent returns `exit=8` (no retry). The app shows "Reboot required" and warns not to force-stop.
+- Fatal reclaim holds call `hold_reclaim()` and log
+  `holding the reclaim in this helper; normal reboot required (do not force-stop)`.
+- App watchdog: if helper output is idle for 180s, logs a recovery warning without killing the helper.
+- Verified on device: one-shot `exit=0` with stage logs, `init_cred` swap, Enforcing, `kp -c id`;
+  `/data/adb/apd soft-reboot` kept uptime continuous, Enforcing, `kp`, and all pinned processes alive.
+
 ### On-device verification (stage 2 complete)
 - APatch Manager: recognizes `KernelPatch 0.13.9`; root process exits normally
   - KernelPatch LKM `kp_commit_su()` now clears both `TIF_SECCOMP` and `seccomp.mode`
