@@ -18,6 +18,8 @@
     <string name="btn_run_primary">Run One-Shot</string>
     <string name="btn_install_apatch">Install APatch</string>
     <string name="btn_open_apatch">Open APatch</string>
+    <string name="btn_autorun_off">Auto-run on boot: Off</string>
+    <string name="btn_autorun_on">Auto-run on boot: On</string>
     <string name="btn_export_log">Export</string>
     <string name="btn_clear_log">Clear</string>
 

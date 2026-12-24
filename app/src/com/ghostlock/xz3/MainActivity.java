@@ -190,6 +190,7 @@ public class MainActivity extends Activity {
             @Override public void onOpenRequested() { openApatch(); }
             @Override public void onClearLogRequested() { }
             @Override public void onExportLogRequested() { exportLog(); }
+            @Override public void onAutoRunToggleRequested() { toggleAutoRun(); }
         });
     }
 
@@ -205,7 +206,15 @@ public class MainActivity extends Activity {
     private void updateStatus() {
         boolean helperExists = new File(helperPath).exists();
         boolean installed = isApatchInstalled();
-        screen.render(new UiState(installed, helperExists, running, lastResult));
+        boolean autoRun = AutoRunSettings.isEnabled(this);
+        screen.render(new UiState(installed, helperExists, running, autoRun, lastResult));
+    }
+
+    private void toggleAutoRun() {
+        boolean enabled = !AutoRunSettings.isEnabled(this);
+        AutoRunSettings.setEnabled(this, enabled);
+        appendLog("[app] auto-run on boot: " + (enabled ? "on" : "off"));
+        updateStatus();
     }
 
     private void acquireWakeLock() {
@@ -251,6 +260,68 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "Log exported:\n" + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
     }
 
+    private void startOneShot() {
+        if (running || !OneShotRunner.tryAcquire()) {
+            Toast.makeText(this, "Already running", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final File helper = new File(helperPath);
+        if (!helper.exists()) {
+            OneShotRunner.release();
+            appendLog("[app] helper missing: " + helperPath);
+            Toast.makeText(this, "Helper missing", Toast.LENGTH_LONG).show();
+            return;
+        }
+        running = true;
+        lastResult = "Running one-shot...";
+        updateStatus();
+        if (screen != null) screen.clearLog();
+        helper.setExecutable(true, true);
+        acquireWakeLock();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int exit = OneShotRunner.run(MainActivity.this, helperPath,
+                        new OneShotRunner.LogSink() {
+                            @Override
+                            public void log(String line) {
+                                appendLog(line);
+                            }
+                        },
+                        new OneShotRunner.StateListener() {
+                            @Override
+                            public void onState(String status) {
+                                lastResult = status;
+                                ui.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        updateStatus();
+                                    }
+                                });
+                            }
+                        });
+                OneShotRunner.release();
+                final int finalExit = exit;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        running = false;
+                        releaseWakeLock();
+                        lastResult = finalExit == 0
+                                ? "One-shot complete: APatch ready"
+                                : (finalExit == 8
+                                ? "Reboot required (post-PGD failure)"
+                                : "One-shot failed (exit=" + finalExit + ")");
+                        updateStatus();
+                        Toast.makeText(MainActivity.this,
+                                finalExit == 0 ? "One-shot finished" : "One-shot failed: " + finalExit,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "ghostlock-oneshot").start();
+    }
+
     private void copyAsset(String name, File dest) throws IOException {
         byte[] buf = new byte[65536];
         int n;
@@ -261,143 +332,6 @@ public class MainActivity extends Activity {
             }
         }
         dest.setReadable(true, true);
-    }
-
-    private int runHelperOnce(File kp, File apd, File busybox) throws Exception {
-        ProcessBuilder pb = new ProcessBuilder(helperPath, "--kbase", "--apatch", "--no-shell");
-        pb.redirectErrorStream(true);
-        pb.environment().put("GHOSTLOCK_KPATCH", kp.getAbsolutePath());
-        pb.environment().put("GHOSTLOCK_APD", apd.getAbsolutePath());
-        pb.environment().put("GHOSTLOCK_BUSYBOX", busybox.getAbsolutePath());
-        final Process p = pb.start();
-        final long[] lastOutput = {System.currentTimeMillis()};
-        final boolean[] warned = {false};
-        final boolean[] finished = {false};
-        Thread watchdog = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                while (!finished[0]) {
-                    try {
-                        Thread.sleep(5000L);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                    if (finished[0] || !p.isAlive()) {
-                        return;
-                    }
-                    if (!warned[0] && System.currentTimeMillis() - lastOutput[0] >= 180000L) {
-                        warned[0] = true;
-                        appendLog("[app] helper idle for 180s; if it is holding the reclaim, reboot normally (do not force-stop)");
-                        lastResult = "Helper idle: reboot normally if stuck";
-                        ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                updateStatus();
-                            }
-                        });
-                    }
-                }
-            }
-        });
-        watchdog.setDaemon(true);
-        watchdog.start();
-        try {
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                lastOutput[0] = System.currentTimeMillis();
-                appendLog(line);
-            }
-            return p.waitFor();
-        } finally {
-            finished[0] = true;
-            watchdog.interrupt();
-        }
-    }
-
-    private void startOneShot() {
-        if (running) {
-            Toast.makeText(this, "Already running", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final File helper = new File(helperPath);
-        if (!helper.exists()) {
-            appendLog("[app] helper missing: " + helperPath);
-            Toast.makeText(this, "Helper missing", Toast.LENGTH_LONG).show();
-            return;
-        }
-        running = true;
-        lastResult = "Running one-shot...";
-        updateStatus();
-        if (screen != null) screen.clearLog();
-        appendLog("[app] starting one-shot");
-        helper.setExecutable(true, true);
-        acquireWakeLock();
-        final long runStartedAt = System.currentTimeMillis();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final int maxAttempts = 2;
-                int exit = -1;
-                try {
-                    File kp = new File(filesDir, "kernelpatch.ko");
-                    File apd = new File(filesDir, "apd");
-                    File busybox = new File(filesDir, "busybox");
-                    appendLog("[app] extracting kernelpatch.ko / apd / busybox");
-                    copyAsset("kernelpatch.ko", kp);
-                    copyAsset("apd", apd);
-                    copyAsset("busybox", busybox);
-                    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-                        final int currentAttempt = attempt;
-                        lastResult = "Running one-shot (attempt " + attempt + "/" + maxAttempts + ")...";
-                        ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                updateStatus();
-                            }
-                        });
-                        appendLog("[app] attempt " + attempt + "/" + maxAttempts);
-                        appendLog("[app] exec: " + helperPath + " --kbase --apatch --no-shell");
-                        exit = runHelperOnce(kp, apd, busybox);
-                        appendLog("[app] attempt " + attempt + " exit=" + exit);
-                        if (exit == 0)
-                            break;
-                        if (exit == 8) {
-                            lastResult = "Reboot required (post-PGD failure)";
-                            appendLog("[app] post-PGD failure: leave helper/B alive and reboot normally; do not force-stop");
-                            break;
-                        }
-                        if (exit != 2 || attempt == maxAttempts)
-                            break;
-                        appendLog("[app] kbase stage failed; retrying one-shot");
-                        Thread.sleep(1500L);
-                    }
-                } catch (Exception e) {
-                    appendLog("[app] one-shot error: " + e);
-                }
-                appendLog("[app] one-shot result exit=" + exit
-                        + " elapsed=" + (System.currentTimeMillis() - runStartedAt) + "ms");
-                if (exit == 0) {
-                    appendLog("[verify] one-shot complete; open APatch Manager to manage root and modules");
-                }
-                final int finalExit = exit;
-                ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        running = false;
-                        releaseWakeLock();
-                        lastResult = finalExit == 0
-                                ? "One-shot complete: APatch ready"
-                                : "One-shot failed (exit=" + finalExit + ")";
-                        updateStatus();
-                        Toast.makeText(MainActivity.this,
-                                finalExit == 0 ? "One-shot finished" : "One-shot failed: " + finalExit,
-                                Toast.LENGTH_LONG).show();
-                    }
-                });
-            }
-        }, "ghostlock-oneshot").start();
     }
 
     private void openApatch() {

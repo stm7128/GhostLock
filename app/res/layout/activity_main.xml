@@ -169,6 +169,14 @@
                 android:text="@string/btn_open_apatch" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/btn_autorun"
+            style="@style/Widget.GhostLock.Button.Outlined"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/button_height"
+            android:layout_marginTop="@dimen/button_gap"
+            android:text="@string/btn_autorun_off" />
+
         <!-- Log Card -->
         <LinearLayout
             android:layout_width="match_parent"

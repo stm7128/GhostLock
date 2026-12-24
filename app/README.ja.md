@@ -18,6 +18,7 @@ Sony Xperia XZ3 (SoftBank 801SO / `akatsuki-sbm`) 用の一時root + APatch ロ�
 - MD2 Dark UI（ステータスバッジ、実行ログ、クリア／エクスポートボタン）
 - 上限付きの実行ログ永続化（`filesDir/last-run.log`）とアプリ専用外部領域へのワンタップ書き出し
 - kbase失敗時の自動リトライ、再実行時の冪等性、画面OFF中のWakeLock保護
+- 任意の起動時自動実行：`BOOT_COMPLETED` でforeground serviceを起動し、ワンショットを自動実行
 - 連続再起動テスト用スクリプト（`xz3/stability-test.sh`）
 
 ## 構成
@@ -41,6 +42,10 @@ app/
 ├── res/                              # MD2 Dark リソース（layout/values/drawable/color）
 ├── src/com/ghostlock/xz3/
 │   ├── MainActivity.java             # アプリ本体・処理フロー
+│   ├── OneShotRunner.java            # Activity/Service共通ワンショットランナー
+│   ├── AutoRunSettings.java          # 起動時自動実行設定
+│   ├── BootCompletedReceiver.java    # BOOT_COMPLETED → foreground service
+│   ├── AutoRunService.java           # foreground自動実行サービス＋通知
 │   ├── RunLogStore.java              # 実行ログの永続化・書き出し
 │   └── ui/                           # UiState / AppActions / MainScreen
 ├── assets/                           # ビルド/取得生成物・gitignore対象（未コミット）
@@ -186,6 +191,7 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 - **Run One-Shot**: 一時root取得〜APatchセットアップを実行
 - **Install APatch**: `assets/APatch.apk` をインストール（未許可の場合は「不明なアプリのインストール」設定へ誘導）
 - **Open APatch**: APatch Managerを起動
+- **Auto-run on boot: Off/On**: 起動時自動実行のトグル（既定Off）
 - **Export**: 実行ログをアプリ専用外部領域へコピー
   （`Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`）
 - **Clear Log**: 画面ログをクリア（永続ログは次回実行／Exportまで保持）
@@ -197,6 +203,14 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 - **Export** でタイムスタンプ付きのコピーを
   `/sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log` に書き出します。
   `adb pull /sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log` で取得できます。
+
+起動時自動実行:
+- アプリで **Auto-run on boot: On** を一度設定すると、次回起動時に `BootCompletedReceiver` が
+  `AutoRunService` をforeground serviceとして起動し、同じワンショットヘルパーを実行して通知を表示します。
+- `BOOT_COMPLETED` は初回ユーザーアンロック後に配送されます（アンロック前はCEの `filesDir` と `/data/adb` が使えないため）。
+  force-stopされたアプリは再起動時に `BOOT_COMPLETED` を受け取らず、次回手動起動まで自動実行されません。
+- 自動実行は `exit=8`（PGD後失敗）でリトライせず、ハングしたヘルパーもkillしません。復旧メッセージをログに出してサービスを停止します。
+  APatchの `post-fs-data` モジュールフックは実行しません。
 
 コマンドラインから自動実行する場合:
 
@@ -218,6 +232,8 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity --ez autorun true
 | `android.permission.INTERNET` | Javaでは未使用だが、ネイティブヘルパーが `AF_INET` / `AF_INET6` ソケット（stamp用TCPソケット、bind listener）を作成するため必要 |
 | `android.permission.REQUEST_INSTALL_PACKAGES` | 同梱APatch Manager APKのインストール |
 | `android.permission.WAKE_LOCK` | 実行中の `PARTIAL_WAKE_LOCK` |
+| `android.permission.RECEIVE_BOOT_COMPLETED` | 任意の起動時自動実行トリガー |
+| `android.permission.FOREGROUND_SERVICE` | 起動時自動実行用foreground service |
 
 ## 実行フロー（概要）
 

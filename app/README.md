@@ -19,6 +19,7 @@ Temporary-root + APatch loader app for the Sony Xperia XZ3 (SoftBank 801SO / `ak
 - MD2 Dark UI (status badges, execution log, clear/export buttons)
 - Bounded persistent run log (`filesDir/last-run.log`) and one-tap export to app-specific external files
 - Automatic kbase retry, re-run idempotency, and WakeLock protection while the screen is off
+- Optional boot auto-run: `BOOT_COMPLETED` starts a foreground service and runs the one-shot automatically
 - Continuous reboot test script (`xz3/stability-test.sh`)
 
 ## Layout
@@ -42,6 +43,10 @@ app/
 ├── res/                              # MD2 Dark resources (layout/values/drawable/color)
 ├── src/com/ghostlock/xz3/
 │   ├── MainActivity.java             # App logic / execution flow
+│   ├── OneShotRunner.java            # Shared Activity/Service one-shot runner
+│   ├── AutoRunSettings.java          # Boot auto-run preference
+│   ├── BootCompletedReceiver.java    # BOOT_COMPLETED -> foreground service
+│   ├── AutoRunService.java           # Foreground auto-run service + notification
 │   ├── RunLogStore.java              # Persistent bounded log + export
 │   └── ui/                           # UiState / AppActions / MainScreen
 ├── assets/                           # Generated/fetched, gitignored (not committed)
@@ -187,6 +192,7 @@ App controls:
 - **Run One-Shot**: run temporary-root acquisition and APatch setup
 - **Install APatch**: install `assets/APatch.apk` (redirects to unknown-sources settings if needed)
 - **Open APatch**: launch APatch Manager
+- **Auto-run on boot: Off/On**: toggle optional boot auto-run (default Off)
 - **Export**: copy the persistent run log to app-specific external files
   (`Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`)
 - **Clear Log**: clear the on-screen log (the persistent run log is kept until the next run/export)
@@ -199,6 +205,14 @@ Run log:
 - **Export** writes a timestamped copy to
   `/sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`.
   Pull it with `adb pull /sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`.
+
+Boot auto-run:
+- Enable **Auto-run on boot: On** once in the app. On the next boot, `BootCompletedReceiver` starts
+  `AutoRunService` as a foreground service; the service runs the same one-shot helper and shows a notification.
+- `BOOT_COMPLETED` is delivered only after the first user unlock (the app's CE `filesDir` and `/data/adb`
+  are unavailable before unlock). A force-stopped app does not receive `BOOT_COMPLETED` until launched again.
+- Auto-run never retries `exit=8` (post-PGD failure) and does not kill a stuck helper; it logs the recovery
+  message and stops the service. It does not run APatch `post-fs-data` module hooks.
 
 Command-line autorun:
 
@@ -217,6 +231,8 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity --ez autorun true
 | `android.permission.INTERNET` | Not used by Java, but required because the native helper creates `AF_INET` / `AF_INET6` sockets (stamp TCP socket and bind listeners) |
 | `android.permission.REQUEST_INSTALL_PACKAGES` | Install the bundled APatch Manager APK |
 | `android.permission.WAKE_LOCK` | Hold `PARTIAL_WAKE_LOCK` during execution |
+| `android.permission.RECEIVE_BOOT_COMPLETED` | Optional boot auto-run trigger |
+| `android.permission.FOREGROUND_SERVICE` | Foreground service for boot auto-run |
 
 ## Execution flow (overview)
 

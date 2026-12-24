@@ -13,4 +13,6 @@ public interface AppActions {
     void onClearLogRequested();
 
     void onExportLogRequested();
+
+    void onAutoRunToggleRequested();
 }

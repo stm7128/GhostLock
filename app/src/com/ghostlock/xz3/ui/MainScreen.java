@@ -33,6 +33,7 @@ public final class MainScreen {
     private final Button runButton;
     private final Button installButton;
     private final Button openButton;
+    private final Button autoRunButton;
     private final TextView exportLogButton;
     private final TextView clearLogButton;
     private final ScrollView logScroll;
@@ -77,6 +78,7 @@ public final class MainScreen {
         runButton = activity.findViewById(R.id.btn_run);
         installButton = activity.findViewById(R.id.btn_install);
         openButton = activity.findViewById(R.id.btn_open);
+        autoRunButton = activity.findViewById(R.id.btn_autorun);
         exportLogButton = activity.findViewById(R.id.btn_export_log);
         clearLogButton = activity.findViewById(R.id.btn_clear_log);
         logScroll = activity.findViewById(R.id.scroll_log);
@@ -98,6 +100,12 @@ public final class MainScreen {
             @Override
             public void onClick(View v) {
                 actions.onOpenRequested();
+            }
+        });
+        autoRunButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                actions.onAutoRunToggleRequested();
             }
         });
         exportLogButton.setOnClickListener(new View.OnClickListener() {
@@ -138,6 +146,8 @@ public final class MainScreen {
         runButton.setEnabled(!state.running);
         installButton.setEnabled(!state.running && !state.apatchInstalled);
         openButton.setEnabled(!state.running && state.apatchInstalled);
+        autoRunButton.setText(state.autoRunEnabled
+                ? R.string.btn_autorun_on : R.string.btn_autorun_off);
     }
 
     /**
