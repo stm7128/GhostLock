@@ -18,6 +18,7 @@
     <string name="btn_run_primary">Run One-Shot</string>
     <string name="btn_install_apatch">Install APatch</string>
     <string name="btn_open_apatch">Open APatch</string>
+    <string name="btn_export_log">Export</string>
     <string name="btn_clear_log">Clear</string>
 
     <string name="status_ready">Ready: run one-shot to enable root + APatch</string>

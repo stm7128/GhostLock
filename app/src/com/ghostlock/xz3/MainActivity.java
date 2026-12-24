@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private MainScreen screen;
     private File filesDir;
+    private RunLogStore runLogStore;
     private String helperPath;
     private volatile boolean running;
     private volatile String lastResult = "Ready: run one-shot to enable root + APatch";
@@ -102,6 +103,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         filesDir = getFilesDir();
+        runLogStore = new RunLogStore(this);
         helperPath = getApplicationInfo().nativeLibraryDir + "/libghostlock.so";
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhostLock:oneshot");
@@ -187,6 +189,7 @@ public class MainActivity extends Activity {
             @Override public void onInstallRequested() { installApatch(); }
             @Override public void onOpenRequested() { openApatch(); }
             @Override public void onClearLogRequested() { }
+            @Override public void onExportLogRequested() { exportLog(); }
         });
     }
 
@@ -225,9 +228,27 @@ public class MainActivity extends Activity {
 
     private void appendLog(final String line) {
         Log.i("GhostLock", line);
+        if (runLogStore != null) {
+            runLogStore.append(line);
+        }
         if (screen != null) {
             screen.appendLog(line);
         }
+    }
+
+    private void exportLog() {
+        if (runLogStore == null) {
+            Toast.makeText(this, "Log store unavailable", Toast.LENGTH_LONG).show();
+            return;
+        }
+        File out = runLogStore.exportLog();
+        if (out == null) {
+            appendLog("[app] log export failed");
+            Toast.makeText(this, "Log export failed", Toast.LENGTH_LONG).show();
+            return;
+        }
+        appendLog("[app] log exported: " + out.getAbsolutePath());
+        Toast.makeText(this, "Log exported:\n" + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
     }
 
     private void copyAsset(String name, File dest) throws IOException {

@@ -15,7 +15,8 @@ Sony Xperia XZ3 (SoftBank 801SO / `akatsuki-sbm`) 用の一時root + APatch ロ�
   GhostLock KASLRリーク → root取得 → `kernelpatch.ko` ロード →
   `apd sepolicy --magisk --live` → `apd uid-listener` 起動
 - APatch Manager (`me.bmax.apatch`) のインストール／起動（`assets/APatch.apk` は `fetch-apatch.ps1` / `fetch-apatch.sh` で取得）
-- MD2 Dark UI（ステータスバッジ、実行ログ、クリアボタン）
+- MD2 Dark UI（ステータスバッジ、実行ログ、クリア／エクスポートボタン）
+- 上限付きの実行ログ永続化（`filesDir/last-run.log`）とアプリ専用外部領域へのワンタップ書き出し
 - kbase失敗時の自動リトライ、再実行時の冪等性、画面OFF中のWakeLock保護
 - 連続再起動テスト用スクリプト（`xz3/stability-test.sh`）
 
@@ -40,6 +41,7 @@ app/
 ├── res/                              # MD2 Dark リソース（layout/values/drawable/color）
 ├── src/com/ghostlock/xz3/
 │   ├── MainActivity.java             # アプリ本体・処理フロー
+│   ├── RunLogStore.java              # 実行ログの永続化・書き出し
 │   └── ui/                           # UiState / AppActions / MainScreen
 ├── assets/                           # ビルド/取得生成物・gitignore対象（未コミット）
 │   ├── kernelpatch.ko                # XZ3 4.9.186向けKernelPatch LKM（build-kernelpatch.sh）
@@ -184,7 +186,15 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity
 - **Run One-Shot**: 一時root取得〜APatchセットアップを実行
 - **Install APatch**: `assets/APatch.apk` をインストール（未許可の場合は「不明なアプリのインストール」設定へ誘導）
 - **Open APatch**: APatch Managerを起動
-- **Clear Log**: 画面ログをクリア
+- **Export**: 実行ログをアプリ専用外部領域へコピー
+  （`Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`）
+- **Clear Log**: 画面ログをクリア（永続ログは次回実行／Exportまで保持）
+
+実行ログ:
+- アプリ／ヘルパーの各ログ行を `filesDir/last-run.log` に追記（上限付きで末尾を保持）。
+- **Export** でタイムスタンプ付きのコピーを
+  `/sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log` に書き出します。
+  `adb pull /sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log` で取得できます。
 
 コマンドラインから自動実行する場合:
 

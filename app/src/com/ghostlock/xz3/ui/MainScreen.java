@@ -33,6 +33,7 @@ public final class MainScreen {
     private final Button runButton;
     private final Button installButton;
     private final Button openButton;
+    private final TextView exportLogButton;
     private final TextView clearLogButton;
     private final ScrollView logScroll;
     private final TextView logView;
@@ -76,6 +77,7 @@ public final class MainScreen {
         runButton = activity.findViewById(R.id.btn_run);
         installButton = activity.findViewById(R.id.btn_install);
         openButton = activity.findViewById(R.id.btn_open);
+        exportLogButton = activity.findViewById(R.id.btn_export_log);
         clearLogButton = activity.findViewById(R.id.btn_clear_log);
         logScroll = activity.findViewById(R.id.scroll_log);
         logView = activity.findViewById(R.id.text_log);
@@ -96,6 +98,12 @@ public final class MainScreen {
             @Override
             public void onClick(View v) {
                 actions.onOpenRequested();
+            }
+        });
+        exportLogButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                actions.onExportLogRequested();
             }
         });
         clearLogButton.setOnClickListener(new View.OnClickListener() {

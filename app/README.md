@@ -16,7 +16,8 @@ Temporary-root + APatch loader app for the Sony Xperia XZ3 (SoftBank 801SO / `ak
   GhostLock KASLR leak → root → `kernelpatch.ko` load →
   `apd sepolicy --magisk --live` → `apd uid-listener` start
 - Install / open APatch Manager (`me.bmax.apatch`) from `assets/APatch.apk` (fetched by `fetch-apatch.ps1` / `fetch-apatch.sh`)
-- MD2 Dark UI (status badges, execution log, clear-log button)
+- MD2 Dark UI (status badges, execution log, clear/export buttons)
+- Bounded persistent run log (`filesDir/last-run.log`) and one-tap export to app-specific external files
 - Automatic kbase retry, re-run idempotency, and WakeLock protection while the screen is off
 - Continuous reboot test script (`xz3/stability-test.sh`)
 
@@ -41,6 +42,7 @@ app/
 ├── res/                              # MD2 Dark resources (layout/values/drawable/color)
 ├── src/com/ghostlock/xz3/
 │   ├── MainActivity.java             # App logic / execution flow
+│   ├── RunLogStore.java              # Persistent bounded log + export
 │   └── ui/                           # UiState / AppActions / MainScreen
 ├── assets/                           # Generated/fetched, gitignored (not committed)
 │   ├── kernelpatch.ko                # KernelPatch LKM for XZ3 4.9.186 (build-kernelpatch.sh)
@@ -185,7 +187,15 @@ App controls:
 - **Run One-Shot**: run temporary-root acquisition and APatch setup
 - **Install APatch**: install `assets/APatch.apk` (redirects to unknown-sources settings if needed)
 - **Open APatch**: launch APatch Manager
-- **Clear Log**: clear the on-screen log
+- **Export**: copy the persistent run log to app-specific external files
+  (`Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`)
+- **Clear Log**: clear the on-screen log (the persistent run log is kept until the next run/export)
+
+Run log:
+- Every `[app]` and helper line is appended to `filesDir/last-run.log` (bounded; the tail is kept).
+- **Export** writes a timestamped copy to
+  `/sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`.
+  Pull it with `adb pull /sdcard/Android/data/com.ghostlock.xz3/files/ghostlock-last-run.log`.
 
 Command-line autorun:
 

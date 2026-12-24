@@ -11,4 +11,6 @@ public interface AppActions {
     void onOpenRequested();
 
     void onClearLogRequested();
+
+    void onExportLogRequested();
 }
