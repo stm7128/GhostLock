@@ -231,7 +231,7 @@ The app process runs as Seccomp=2 / untrusted_app, unlike an adb shell.
 9. Deploy `/data/adb/apd`, deploy `/data/adb/ap/bin/busybox` and create applet symlinks
 10. Run `apd sepolicy --magisk --live`
 11. Start `apd uid-listener` in the `u:r:magisk:s0` context and wait for its exec to complete
-12. Root kbase child / live child B / apd, move them to the root cgroup, set `oom_score_adj=-1000`
+12. Root kbase child / live child B / apd (pin `init_cred` usage and swap child creds to `init_cred` with in-place fallback), move them to the root cgroup, set `oom_score_adj=-1000`
 13. Restore `ashmem_misc.fops` to the real `ashmem_fops`
 14. Restore `selinux_enforcing=1` (Enforcing) before exit (no GhostLock root daemon)
 15. On APatch failure, still restore fops and Enforcing and exit `7`; only fall back to keeping a permissive daemon if fops restore fails
@@ -251,6 +251,8 @@ The app process runs as Seccomp=2 / untrusted_app, unlike an adb shell.
   (fixes APatch Manager's libsu RootServerMain dying with SIGSYS)
 - After APatch setup, `apd uid-listener` runs in `u:r:magisk:s0` and SELinux is restored to Enforcing
   (verified with `kp -c id`, APatch Manager root process, module list, and a second one-shot under Enforcing)
+- `init_cred` (profile `address.init_cred`) has its usage pinned to `0x40000000` before the kbase child and B swap
+  `real_cred`/`cred` to it; the previous in-place credential patch remains as fallback
 - The one-shot kbase child and the pinned child B call `setsid()` to leave the app's session/process group;
   this prevents APatch soft reboot (`stop`/`start`) from killing the fake-PGD child and corrupting the mm slab
 - `assets/busybox` is deployed automatically for APatch module installation

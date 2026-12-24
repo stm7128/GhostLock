@@ -606,6 +606,18 @@ adb shell "timeout -s KILL 115 /data/local/tmp/ghostlock64c --slide <スライ�
   2回連続の `/data/adb/apd soft-reboot` でuptimeが継続し、`getenforce` はEnforcing、
   `kp -c id` は `uid=0`/`u:r:magisk:s0`、kbase子プロセス/B/apdが生存し、kswapdパニックなし。
 
+### init_cred差し替え＋usage pin（Sesame着想、2026-12-24）
+- プロファイルに `address.init_cred = 0xffffff800a22fcd0`（link-time、KASLRスライドで再配置）を追加。
+- root化対象の子プロセスへ差し替える前に、`init_cred->usage` を読み取り（4）、カーネルR/Wで `0x40000000` に固定。
+- `root_task_by_pid()` が `task->real_cred` / `task->cred` を16バイト一括で `init_cred` に書き換え、両方を読み戻し確認。
+  pin/差し替え失敗時は従来のin-place credential patchへフォールバック。
+- 実機検証：
+  - ログ：`init_cred usage pinned 0x00000004 -> 0x40000000`、
+    `pid <kbase> credentials swapped to init_cred`、`pid <B> credentials swapped to init_cred`
+  - `getenforce=Enforcing`、`kp -c id` は `uid=0` / `u:r:magisk:s0`
+  - `/data/adb/apd module list` 取得可、kbase子プロセス/B/apdが生存
+  - `/data/adb/apd soft-reboot` 後もuptime継続・Enforcing・`kp`・各プロセス生存
+
 ### 実機検証（ステージ2完了）
 - APatch Manager: `KernelPatch 0.13.9` を認識、rootプロセス正常終了を確認
   - KernelPatch LKMの `kp_commit_su()` が `TIF_SECCOMP` と `seccomp.mode` の両方を解除するよう修正

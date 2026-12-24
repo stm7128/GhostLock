@@ -52,6 +52,8 @@
         .addr = {
             .init_task = 0xffffff800a221900ull,
             .pi_task = 0xffffff800a221900ull,
+            /* struct cred init_cred (kernel/cred.c), link-time address */
+            .init_cred = 0xffffff800a22fcd0ull,
             .ashmem_fops = 0xffffff80093311f8ull,
             /* &ashmem_misc.fops (miscdevice + 0x10) */
             .ashmem_misc_fops = 0xffffff800a337238ull,

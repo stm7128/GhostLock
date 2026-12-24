@@ -233,7 +233,7 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity --ez autorun true
 9. `/data/adb/apd` 配置、`/data/adb/ap/bin/busybox` 配置とapplet symlink作成
 10. `apd sepolicy --magisk --live` を実行
 11. `apd uid-listener` を `u:r:magisk:s0` contextで起動し、exec完了まで待機
-12. kbase child / live child B / apd をroot化・root cgroupへ移動・`oom_score_adj=-1000`
+12. kbase child / live child B / apd をroot化（`init_cred` のusageを固定し、子のcredを `init_cred` へ差し替え。失敗時は従来のin-place patch）・root cgroupへ移動・`oom_score_adj=-1000`
 13. `ashmem_misc.fops` を実FSの `ashmem_fops` に復元
 14. 終了前に `selinux_enforcing=1`（Enforcing）へ戻す（GhostLock rootデーモンは残さない）
 15. APatch失敗時もfopsとEnforcingを復元して `exit=7`。fops復元に失敗した場合のみPermissiveのデーモン保持へフォールバック
@@ -254,6 +254,8 @@ adb shell am start -n com.ghostlock.xz3/.MainActivity --ez autorun true
 - `assets/busybox` を自動配置（APatchモジュールインストール対応）
 - APatchセットアップ後は `apd uid-listener` を `u:r:magisk:s0` で起動し、SELinuxをEnforcingへ戻す
   （Enforcing下で `kp -c id`、APatch Manager、モジュール一覧、2回目ワンショットを確認済み）
+- `init_cred`（プロファイル `address.init_cred`）のusageを `0x40000000` に固定してから、kbase子プロセス/Bの
+  `real_cred`/`cred` を差し替える（失敗時は従来のin-place credential patchへフォールバック）
 - one-shotのkbase子プロセスと固定子プロセスBは `setsid()` でアプリのセッション/プロセスグループから分離する。
   APatchソフトリブート（`stop`/`start`）で偽PGDの子プロセスが終了しmmスラブを破壊するのを防ぐ
 

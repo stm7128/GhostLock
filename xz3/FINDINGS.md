@@ -609,6 +609,18 @@ Only internal `GHOSTLOCK_KBASE_CHILD` and app-provided
   `getenforce` stayed Enforcing, `kp -c id` stayed `uid=0`/`u:r:magisk:s0`, and kbase child, B,
   and `apd` remained alive with no kswapd panic.
 
+### init_cred credential swap + usage pin (Sesame-inspired, 2026-12-24)
+- Profile adds `address.init_cred = 0xffffff800a22fcd0` (link-time; relocated by the KASLR slide).
+- Before rooting pinned children, `init_cred->usage` is read (4) and pinned to `0x40000000` via kernel R/W.
+- `root_task_by_pid()` swaps `task->real_cred` and `task->cred` to `init_cred` in one 16-byte write
+  and reads both back; if the pin/swap fails it falls back to the existing in-place credential patch.
+- Verified on device:
+  - logs: `init_cred usage pinned 0x00000004 -> 0x40000000`,
+    `pid <kbase> credentials swapped to init_cred`, `pid <B> credentials swapped to init_cred`
+  - `getenforce=Enforcing`, `kp -c id` -> `uid=0`, `u:r:magisk:s0`
+  - `/data/adb/apd module list` works; kbase child, B, and apd survive
+  - `/data/adb/apd soft-reboot` keeps uptime continuous, Enforcing, `kp`, and all processes alive
+
 ### On-device verification (stage 2 complete)
 - APatch Manager: recognizes `KernelPatch 0.13.9`; root process exits normally
   - KernelPatch LKM `kp_commit_su()` now clears both `TIF_SECCOMP` and `seccomp.mode`
